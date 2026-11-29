@@ -5,20 +5,25 @@
 // text notes. Export flattens the image and drawings into one PNG to post in
 // Discord.
 //
-// Client-only for now: everything lives in the board's state. Maps are
-// blob URLs for files on this machine, so nothing reaches the server and a
-// reload clears the board. Saving and sharing plans is the next step.
+// Saved maps are shared by every officer who can open the page
+// (backend/admin/warMaps.js). Each open tab remembers which saved version it
+// came from, so the page can say whether it has unsaved changes, and a save
+// that would replace another officer's newer one asks first. A map added from
+// this machine is a blob URL until its first save uploads the image.
 import { useState, useRef, useEffect, useCallback } from 'react';
+import axios from 'axios';
 import {
   Map as MapIcon, MousePointer2, Hand, Pencil, MoveUpRight, Square, Circle, Type, MapPin, Eraser,
-  Undo2, Redo2, Trash2, Download, Maximize, ZoomIn, ZoomOut, X, ImagePlus, Plus, Copy,
+  Undo2, Redo2, Trash2, Download, Maximize, ZoomIn, ZoomOut, X, ImagePlus, Plus, Copy, Save, FolderOpen, Loader2,
 } from 'lucide-react';
 import { PageShell } from '../components/ui/PageShell';
 import Button from '../components/ui/Button';
+import Modal from '../components/ui/Modal';
 import Toast from '../components/ui/Toast';
 import { useFlash } from '../components/ui/useFlash';
 import { useT } from '../i18n';
 import { useAuth } from '../auth';
+import { fmtDatetime } from '../timeUtils';
 import RestrictedGate from '../components/ui/RestrictedGate';
 import {
   COLORS, SIZES, Shape, SelectionBox, translate, isMeaningful, unitFor, strokeFor, fontFor, markerFor, TEXT_FONT,
@@ -55,6 +60,37 @@ function loadImage(src) {
   });
 }
 
+const API = '/api/admin/war-maps';
+const UPLOAD_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+
+// Has this tab got anything a save would keep? A map never saved counts once
+// something is drawn on it; a saved one once it differs from what was saved.
+// Shapes compare by reference: every edit makes a new array, and undoing back
+// to the saved state lands on the saved array itself.
+const hasUnsaved = (m) => (m.savedId
+  ? m.shapes !== m.savedShapes || m.name !== m.savedName
+  : m.shapes.length > 0);
+
+// A tab for a map loaded from the server.
+const fromSaved = (row) => ({
+  id: newId(), savedId: row.id, savedAt: row.updated_at, savedBy: row.updated_by_name,
+  name: row.name, savedName: row.name, src: `${API}/${row.id}/image`, local: false, file: null,
+  w: row.width, h: row.height, shapes: row.shapes || [], savedShapes: row.shapes || [], past: [], future: [],
+});
+
+// The image to upload on a first save, as a type the bucket takes. A pasted
+// GIF or BMP is redrawn as PNG; anything else goes up as it came.
+async function uploadable(m) {
+  const blob = m.file || await (await fetch(m.src)).blob();
+  if (UPLOAD_TYPES[blob.type]) return blob;
+  const img = await loadImage(m.src);
+  const canvas = document.createElement('canvas');
+  canvas.width = m.w;
+  canvas.height = m.h;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/png'));
+}
+
 // Officers only, on the Parties key (see the sidebar entry). Gated in a
 // wrapper so the board's window listeners (paste, shortcuts) never attach for
 // anyone who can't open it.
@@ -68,7 +104,9 @@ function WarMapBoard() {
   const { t } = useT();
   const [msg, flash] = useFlash();
 
-  // Each map: { id, name, src, w, h, shapes, past, future }.
+  // Each open tab: { id, name, src, local, file, w, h, shapes, past, future,
+  // savedId, savedAt, savedBy, savedName, savedShapes }. `id` is the tab's
+  // own; `savedId` is the server's, null until the first save.
   const [maps, setMaps] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const map = maps.find((m) => m.id === activeId) || null;
@@ -84,6 +122,10 @@ function WarMapBoard() {
   const [textEdit, setTextEdit] = useState(null); // { x, y, value } in image space
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const [saved, setSaved] = useState(null);       // the saved-maps list, null while loading
+  const [savedError, setSavedError] = useState('');
+  const [showSaved, setShowSaved] = useState(false);
+  const [busy, setBusy] = useState(null);         // tab id being saved, or 'open:<id>' / 'delete:<id>'
 
   const stageRef = useRef(null);
   const svgRef = useRef(null);
@@ -169,8 +211,9 @@ function WarMapBoard() {
       try {
         const img = await loadImage(src);
         const m = {
-          id: newId(), name: file.name.replace(/\.[^.]+$/, '') || t('map.untitled'), src,
+          id: newId(), name: file.name.replace(/\.[^.]+$/, '') || t('map.untitled'), src, local: true, file,
           w: img.naturalWidth, h: img.naturalHeight, shapes: [], past: [], future: [],
+          savedId: null, savedAt: null, savedBy: null, savedName: null, savedShapes: null,
         };
         setMaps((all) => [...all, m]);
         setActiveId(m.id);
@@ -182,16 +225,136 @@ function WarMapBoard() {
     }
   }, [flash, t]);
 
-  const closeMap = (m) => {
-    if (m.shapes.length && !window.confirm(t('map.confirmClose', { name: m.name }))) return;
-    URL.revokeObjectURL(m.src);
-    const rest = maps.filter((x) => x.id !== m.id);
+  const switchTo = (id) => {
+    textRef.current = null;
+    setTextEdit(null);
+    setSelectedId(null);
+    setActiveId(id);
+  };
+
+  const dropTab = (m) => {
+    if (m.local) URL.revokeObjectURL(m.src);
+    const rest = mapsRef.current.filter((x) => x.id !== m.id);
     setMaps(rest);
-    if (m.id === activeId) { setActiveId(rest[rest.length - 1]?.id || null); setSelectedId(null); setTextEdit(null); }
+    if (m.id === activeId) switchTo(rest[rest.length - 1]?.id || null);
+  };
+
+  const closeMap = (m) => {
+    if (hasUnsaved(m) && !window.confirm(t('map.confirmClose', { name: m.name }))) return;
+    dropTab(m);
   };
 
   // Free the blob URLs if the page is left with maps still open.
-  useEffect(() => () => mapsRef.current.forEach((m) => URL.revokeObjectURL(m.src)), []);
+  useEffect(() => () => mapsRef.current.forEach((m) => { if (m.local) URL.revokeObjectURL(m.src); }), []);
+
+  // A reload or closed tab would lose unsaved drawings, so the browser asks.
+  // (Moving to another page inside the site isn't caught: the app's router
+  // has no navigation blocker.)
+  const anyUnsaved = maps.some(hasUnsaved);
+  useEffect(() => {
+    if (!anyUnsaved) return undefined;
+    const onLeave = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, [anyUnsaved]);
+
+  // ── Saved maps ──
+  const loadSaved = useCallback(() => axios.get(API)
+    .then((res) => { setSaved(res.data.maps || []); setSavedError(''); })
+    .catch((err) => { setSaved([]); setSavedError(err.response?.data?.error || t('map.savedLoadFailed')); }), [t]);
+
+  useEffect(() => { loadSaved(); }, [loadSaved]);
+
+  const openSaved = async (row) => {
+    const open = mapsRef.current.find((m) => m.savedId === row.id);
+    if (open) { switchTo(open.id); setShowSaved(false); return; }
+    setBusy(`open:${row.id}`);
+    try {
+      const res = await axios.get(`${API}/${row.id}`);
+      const m = fromSaved(res.data.map);
+      setMaps((all) => [...all, m]);
+      switchTo(m.id);
+      setShowSaved(false);
+    } catch (err) {
+      flash(err.response?.data?.error || t('map.openFailed'), false);
+      if (err.response?.status === 404) loadSaved();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const deleteSaved = async (row) => {
+    if (!window.confirm(t('map.confirmDelete', { name: row.name }))) return;
+    setBusy(`delete:${row.id}`);
+    try {
+      await axios.delete(`${API}/${row.id}`);
+      // An open tab of it would only save into nothing; close it.
+      const open = mapsRef.current.find((m) => m.savedId === row.id);
+      if (open) dropTab(open);
+      flash(t('map.deleted'));
+    } catch (err) {
+      flash(err.response?.data?.error || t('map.deleteFailed'), false);
+    } finally {
+      setBusy(null);
+      loadSaved();
+    }
+  };
+
+  // First save uploads the image; later ones send the drawings and name with
+  // the version they started from. What was sent becomes the saved state, so
+  // anything drawn while the request was out still shows as unsaved.
+  const saveMap = async (m, { force = false } = {}) => {
+    if (!m || busy === m.id) return;
+    const name = m.name.trim();
+    if (!name) { flash(t('map.nameNeeded'), false); return; }
+    const shapes = m.shapes;
+    setBusy(m.id);
+    try {
+      const fd = new FormData();
+      fd.append('name', name);
+      fd.append('shapes', JSON.stringify(shapes));
+      let res;
+      if (m.savedId) {
+        if (m.savedAt) fd.append('base_updated_at', m.savedAt);
+        if (force) fd.append('force', '1');
+        res = await axios.put(`${API}/${m.savedId}`, fd);
+      } else {
+        const blob = await uploadable(m);
+        fd.append('image', blob, `map.${UPLOAD_TYPES[blob.type] || 'png'}`);
+        fd.append('width', String(m.w));
+        fd.append('height', String(m.h));
+        res = await axios.post(API, fd);
+      }
+      const row = res.data.map;
+      setMaps((all) => all.map((x) => (x.id !== m.id ? x : {
+        ...x, savedId: row.id, savedAt: row.updated_at, savedBy: row.updated_by_name,
+        savedName: name, name: x.name === m.name ? name : x.name, savedShapes: shapes, file: null,
+      })));
+      flash(t('map.saveDone'));
+      loadSaved();
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 409) {
+        const who = err.response.data?.updated_by_name || t('map.someone');
+        // Awaited, so this call's finally runs after the forced save's own.
+        if (window.confirm(t('map.conflict', { name: who }))) await saveMap(m, { force: true });
+        else flash(t('map.conflictKept'), false);
+        return;
+      }
+      if (status === 404 && m.savedId) {
+        // Deleted by someone else: keep the drawings as a new, unsaved map.
+        setMaps((all) => all.map((x) => (x.id !== m.id ? x : { ...x, savedId: null, savedAt: null, savedShapes: null, savedName: null })));
+        flash(t('map.goneNew'), false);
+        loadSaved();
+        return;
+      }
+      flash(err.response?.data?.error || t('map.saveFailed'), false);
+    } finally {
+      setBusy((b) => (b === m.id ? null : b));
+    }
+  };
+
+  const rename = (value) => setMaps((all) => all.map((x) => (x.id === activeId ? { ...x, name: value } : x)));
 
   // Paste a screenshot straight from the clipboard.
   useEffect(() => {
@@ -391,9 +554,11 @@ function WarMapBoard() {
   // ── Keyboard ──
   useEffect(() => {
     const onDown = (e) => {
-      if (isTyping(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      // Before the typing check, so it also saves from the name field.
+      if (mod && k === 's') { e.preventDefault(); if (map && !textRef.current) saveMap(map); return; }
+      if (isTyping(e.target)) return;
       if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); redo(); return; }
       if (mod || e.altKey || !map) return;
@@ -408,7 +573,7 @@ function WarMapBoard() {
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
     return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); };
-  }, [map, selectedId, undo, redo, deleteSelected]);
+  }, [map, selectedId, undo, redo, deleteSelected, saveMap]);
 
   // Leaving the select tool drops the selection; it has no meaning elsewhere.
   useEffect(() => { if (tool !== 'select') setSelectedId(null); }, [tool]);
@@ -446,24 +611,42 @@ function WarMapBoard() {
         <h1 className="font-display text-2xl tracking-wide text-bone">{t('map.title')}</h1>
       </div>
       <p className="text-ash text-sm mb-1">{t('map.intro')}</p>
-      <p className="text-ash/70 text-xs mb-6">{t('map.localNote')}</p>
+      <p className="text-ash/70 text-xs mb-6">{t('map.sharedNote')}</p>
 
       <Toast msg={msg} />
       {fileInput}
 
-      {!map ? (
-        <div
-          {...dropProps}
-          className={`panel rounded-lg border-2 border-dashed flex flex-col items-center justify-center text-center gap-4 px-6 py-20 transition-colors ${dropping ? 'border-brass bg-panelup' : 'border-line'}`}
-        >
-          <ImagePlus className="w-10 h-10 text-brass" />
-          <div>
-            <div className="font-display text-lg text-bone tracking-wide">{t('map.dropTitle')}</div>
-            <p className="text-sm text-ash mt-1">{t('map.dropBody')}</p>
+      {showSaved && (
+        <Modal onClose={() => setShowSaved(false)} maxWidth="max-w-2xl" scrollable>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h2 className="font-display text-lg text-bone tracking-wide">{t('map.savedMaps')}</h2>
+            <button onClick={() => setShowSaved(false)} aria-label={t('map.closeSaved')} className="p-1 rounded text-ash hover:text-bone">
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <Button size="sm" onClick={() => fileRef.current?.click()} icon={<ImagePlus className="w-4 h-4" />}>
-            {t('map.choose')}
-          </Button>
+          <SavedList saved={saved} error={savedError} busy={busy} onOpen={openSaved} onDelete={deleteSaved} />
+        </Modal>
+      )}
+
+      {!map ? (
+        <div className="space-y-8">
+          <div
+            {...dropProps}
+            className={`panel rounded-lg border-2 border-dashed flex flex-col items-center justify-center text-center gap-4 px-6 py-16 transition-colors ${dropping ? 'border-brass bg-panelup' : 'border-line'}`}
+          >
+            <ImagePlus className="w-10 h-10 text-brass" />
+            <div>
+              <div className="font-display text-lg text-bone tracking-wide">{t('map.dropTitle')}</div>
+              <p className="text-sm text-ash mt-1">{t('map.dropBody')}</p>
+            </div>
+            <Button size="sm" onClick={() => fileRef.current?.click()} icon={<ImagePlus className="w-4 h-4" />}>
+              {t('map.choose')}
+            </Button>
+          </div>
+          <div>
+            <div className="eyebrow text-[10px] text-brass mb-3">{t('map.savedMaps')}</div>
+            <SavedList saved={saved} error={savedError} busy={busy} onOpen={openSaved} onDelete={deleteSaved} />
+          </div>
         </div>
       ) : (
         <>
@@ -474,8 +657,9 @@ function WarMapBoard() {
                 key={m.id}
                 className={`flex items-center gap-1 rounded-md border text-sm pl-3 pr-1 py-1 ${m.id === activeId ? 'border-brass/60 bg-panel text-bone' : 'border-line text-ash hover:text-bone'}`}
               >
-                <button onClick={() => { setActiveId(m.id); setSelectedId(null); setTextEdit(null); textRef.current = null; }} className="max-w-[14rem] truncate">
-                  {m.name}
+                <button onClick={() => switchTo(m.id)} className="max-w-[14rem] truncate flex items-center gap-1.5">
+                  {hasUnsaved(m) && <span className="w-1.5 h-1.5 rounded-full bg-brassbright shrink-0" title={t('map.unsaved')} />}
+                  <span className="truncate">{m.name || t('map.untitled')}</span>
                 </button>
                 <button
                   onClick={() => closeMap(m)} title={t('map.closeMap', { name: m.name })} aria-label={t('map.closeMap', { name: m.name })}
@@ -491,10 +675,40 @@ function WarMapBoard() {
             >
               <Plus className="w-3.5 h-3.5" /> {t('map.addMap')}
             </button>
+            <button
+              onClick={() => { setShowSaved(true); loadSaved(); }}
+              className="flex items-center gap-1.5 rounded-md border border-line text-sm text-ash hover:text-bone hover:border-brass/60 px-3 py-1.5"
+            >
+              <FolderOpen className="w-3.5 h-3.5" /> {t('map.savedMaps')}
+            </button>
+          </div>
+
+          {/* Name, save state and Save */}
+          <div className="panel rounded-t-lg border-b-0 flex items-center gap-x-4 gap-y-2 flex-wrap px-3 py-2">
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="sr-only">{t('map.name')}</span>
+              <input
+                value={map.name} onChange={(e) => rename(e.target.value)} maxLength={80} placeholder={t('map.name')}
+                className="w-64 max-w-full bg-hall border border-line rounded-md px-2.5 py-1.5 text-sm text-bone focus:outline-none focus:border-brass"
+              />
+            </label>
+            <span className={`text-xs ${hasUnsaved(map) ? 'text-brassbright' : 'text-ash'}`}>
+              {!map.savedId ? t('map.notSaved')
+                : hasUnsaved(map) ? t('map.unsaved')
+                  : map.savedBy ? t('map.savedBy', { when: fmtDatetime(map.savedAt), name: map.savedBy })
+                    : t('map.savedWhen', { when: fmtDatetime(map.savedAt) })}
+            </span>
+            <Button
+              size="none" className="px-3 py-1.5 text-sm ml-auto" onClick={() => saveMap(map)}
+              disabled={busy === map.id || (map.savedId && !hasUnsaved(map))} title={t('map.saveTitle')}
+              icon={busy === map.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            >
+              {busy === map.id ? t('map.saving') : t('map.save')}
+            </Button>
           </div>
 
           {/* Toolbar */}
-          <div className="panel rounded-t-lg border-b-0 flex items-center gap-x-4 gap-y-2 flex-wrap px-3 py-2">
+          <div className="panel border-b-0 flex items-center gap-x-4 gap-y-2 flex-wrap px-3 py-2">
             <div className="flex items-center gap-0.5" role="toolbar" aria-label={t('map.tools')}>
               {TOOLS.map(({ id, icon: Icon }) => (
                 <button
@@ -592,6 +806,42 @@ function WarMapBoard() {
         </>
       )}
     </PageShell>
+  );
+}
+
+// The saved maps, newest first: on the empty page and in the Saved maps window.
+function SavedList({ saved, error, busy, onOpen, onDelete }) {
+  const { t } = useT();
+  if (saved === null) return <p className="text-sm text-ash">{t('map.loadingSaved')}</p>;
+  if (error) return <p className="text-sm text-oxblood">{error}</p>;
+  if (saved.length === 0) return <p className="text-sm text-ash">{t('map.noSaved')}</p>;
+  return (
+    <div className="panel rounded-lg divide-y divide-line">
+      {saved.map((row) => (
+        <div key={row.id} className="flex items-center gap-3 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <button onClick={() => onOpen(row)} className="text-bone hover:text-brassbright truncate block max-w-full text-left">
+              {row.name}
+            </button>
+            <div className="text-xs text-ash truncate">
+              {row.updated_by_name
+                ? t('map.updatedBy', { when: fmtDatetime(row.updated_at), name: row.updated_by_name })
+                : t('map.updatedWhen', { when: fmtDatetime(row.updated_at) })}
+              <span className="font-mono tabular-nums"> · {row.width}×{row.height}</span>
+            </div>
+          </div>
+          <Button
+            variant="secondary" size="none" className="px-3 py-1.5 text-sm" onClick={() => onOpen(row)} disabled={busy === `open:${row.id}`}
+            icon={busy === `open:${row.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
+          >
+            {t('map.open')}
+          </Button>
+          <IconButton label={t('map.delete')} onClick={() => onDelete(row)} disabled={busy === `delete:${row.id}`} danger>
+            <Trash2 className="w-4 h-4" />
+          </IconButton>
+        </div>
+      ))}
+    </div>
   );
 }
 
