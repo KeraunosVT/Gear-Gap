@@ -63,6 +63,11 @@ const ROUTE_PERMISSIONS = [
   // by the shared '/members' read — the boundary rule needs a '/' after it.
   { prefix: '/membership', permission: 'parties' },
   { prefix: '/loa/unavailable', permission: 'parties' },
+  // Saved War Map plans. Placing the parties is the Parties officer's job, so
+  // it takes that key rather than a new one that would start granted to
+  // nobody. Not caught by '/maps' (the war record's map list): the boundary
+  // rule needs a '/' after the prefix.
+  { prefix: '/war-maps', permission: 'parties' },
   { prefix: '/voice-channels', permission: 'attendance' },
   { prefix: '/events', permission: 'attendance' },
   { prefix: '/attendance', permission: 'attendance' },

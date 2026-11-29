@@ -386,6 +386,21 @@ select '24 · raid_change_role(3)',
         where n.nspname = 'public' and p.proname = 'raid_change_role' and p.pronargs = 3) = 1
 union all
 
+-- ── 25_war_maps ─────────────────────────────────────────────────────────────
+-- Read and written by the War Map page's Save and Saved maps.
+select '25 · war_maps table',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'war_maps'
+          and column_name in ('id', 'name', 'storage_path', 'width', 'height', 'shapes',
+                              'created_by', 'created_by_name', 'created_at',
+                              'updated_by', 'updated_by_name', 'updated_at')) = 12
+union all
+-- Private for the same reason as the gear bucket: the gated image route is the
+-- only way in. A public bucket makes every saved plan readable by path.
+select '25 · war-maps bucket exists AND is private',
+       (select count(*) from storage.buckets where id = 'war-maps' and public = false) = 1
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

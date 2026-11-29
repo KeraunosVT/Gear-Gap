@@ -12,6 +12,7 @@ const FEATURE_PREFIXES = [
   { prefix: '/rosters', label: 'Parties' },
   { prefix: '/member-roles', label: 'Parties' },
   { prefix: '/loa/unavailable', label: 'Parties' },
+  { prefix: '/war-maps', label: 'War Map' },
   { prefix: '/unmapped-names', label: 'Names' },
   { prefix: '/identities', label: 'Names' },
   { prefix: '/enemy-guilds', label: 'Names' },
