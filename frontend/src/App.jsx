@@ -107,7 +107,6 @@ function Gate() {
           <Route path="/loa" element={<LOA />} />
           <Route path="/signups" element={<Signups />} />
           <Route path="/raids" element={<Raids />} />
-          <Route path="/war-map" element={<WarMap />} />
           {/* The old My Attendance page. The Event Calendar shows your
               attendance on its past nights now; this keeps bookmarks and any
               link still pointing here working. */}
@@ -124,6 +123,9 @@ function Gate() {
           <Route path="/builds/:discordId" element={<MemberBuild />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/admin/parties" element={<Parties />} />
+          <Route path="/admin/war-map" element={<WarMap />} />
+          {/* Briefly a member page; now officers only. */}
+          <Route path="/war-map" element={<Navigate to="/admin/war-map" replace />} />
           <Route path="/admin/members" element={<Members />} />
           <Route path="/admin/names" element={<Names />} />
           <Route path="/admin/loot" element={<LootTally />} />

@@ -5,7 +5,7 @@
 // text notes. Export flattens the image and drawings into one PNG to post in
 // Discord.
 //
-// Client-only for now: everything lives in this component's state. Maps are
+// Client-only for now: everything lives in the board's state. Maps are
 // blob URLs for files on this machine, so nothing reaches the server and a
 // reload clears the board. Saving and sharing plans is the next step.
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -18,6 +18,8 @@ import Button from '../components/ui/Button';
 import Toast from '../components/ui/Toast';
 import { useFlash } from '../components/ui/useFlash';
 import { useT } from '../i18n';
+import { useAuth } from '../auth';
+import RestrictedGate from '../components/ui/RestrictedGate';
 import {
   COLORS, SIZES, Shape, SelectionBox, translate, isMeaningful, unitFor, strokeFor, fontFor, markerFor, TEXT_FONT,
 } from '../components/warmap/shapes';
@@ -53,7 +55,16 @@ function loadImage(src) {
   });
 }
 
+// Officers only, on the Parties key (see the sidebar entry). Gated in a
+// wrapper so the board's window listeners (paste, shortcuts) never attach for
+// anyone who can't open it.
 export default function WarMap() {
+  const { can } = useAuth();
+  if (!can('parties')) return <RestrictedGate />;
+  return <WarMapBoard />;
+}
+
+function WarMapBoard() {
   const { t } = useT();
   const [msg, flash] = useFlash();
 

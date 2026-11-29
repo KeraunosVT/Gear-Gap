@@ -41,9 +41,6 @@ export const memberLinks = [
       // The officer log. Only officers with 'attendance' get this tab.
       { to: '/admin/attendance', label: 'Attendance', perm: 'attendance' },
     ] },
-  // Planning board: draw on an uploaded map. Nothing is saved to the server
-  // yet, so it's open to every member rather than gated on a capability.
-  { to: '/war-map', label: 'War Map', icon: MapIcon },
   { to: '/shards', label: 'Shards', icon: Gem },
   { to: '/loot', label: 'Loot', icon: Package },
   { to: '/classes', label: 'Classes', icon: Layers },
@@ -63,6 +60,10 @@ export const memberLinks = [
 export const adminLinks = [
   { to: '/admin', label: 'Upload Match', end: true, icon: Upload, perm: 'match' },
   { to: '/admin/parties', label: 'Parties', icon: LayoutGrid, perm: 'parties' },
+  // Officers' planning board: draw the night's plan on an uploaded map.
+  // Deciding where the parties go is the Parties officer's job, so it takes
+  // that key rather than a new one that would start granted to nobody.
+  { to: '/admin/war-map', label: 'War Map', icon: MapIcon, perm: 'parties' },
   // Who holds the member role now, who has left, and who held it on a night.
   { to: '/admin/members', label: 'Members', icon: UserCheck, perm: 'parties' },
   { to: '/admin/names', label: 'Names', icon: Tag, perm: 'names' },
