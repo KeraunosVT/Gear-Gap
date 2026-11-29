@@ -3,7 +3,7 @@ import { NavLink, Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Swords, Users, Gem, Package, CalendarRange, Layers, Gauge,
   Upload, LayoutGrid, Tag, Gavel, ScrollText, ShieldCheck, LogOut, Settings, ChevronDown,
-  BarChart3, ArrowRightLeft, Vote, UserCheck,
+  BarChart3, ArrowRightLeft, Vote, UserCheck, Map as MapIcon,
 } from 'lucide-react';
 import Sigil from './Sigil';
 import { useGuild } from '../guild';
@@ -41,6 +41,9 @@ export const memberLinks = [
       // The officer log. Only officers with 'attendance' get this tab.
       { to: '/admin/attendance', label: 'Attendance', perm: 'attendance' },
     ] },
+  // Planning board: draw on an uploaded map. Nothing is saved to the server
+  // yet, so it's open to every member rather than gated on a capability.
+  { to: '/war-map', label: 'War Map', icon: MapIcon },
   { to: '/shards', label: 'Shards', icon: Gem },
   { to: '/loot', label: 'Loot', icon: Package },
   { to: '/classes', label: 'Classes', icon: Layers },

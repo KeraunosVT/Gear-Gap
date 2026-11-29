@@ -42,6 +42,7 @@ import Builds from './pages/Builds';
 import MemberBuild from './pages/MemberBuild';
 import GearLevels from './pages/GearLevels';
 import AuditLog from './pages/AuditLog';
+import WarMap from './pages/WarMap';
 
 function Layout() {
   const [collapsed, setCollapsed] = useState(getInitialSidebarCollapsed);
@@ -106,6 +107,7 @@ function Gate() {
           <Route path="/loa" element={<LOA />} />
           <Route path="/signups" element={<Signups />} />
           <Route path="/raids" element={<Raids />} />
+          <Route path="/war-map" element={<WarMap />} />
           {/* The old My Attendance page. The Event Calendar shows your
               attendance on its past nights now; this keeps bookmarks and any
               link still pointing here working. */}
