@@ -701,58 +701,6 @@ app.get('/api/elite-timers', async (req, res) => {
 // /api/admin/feuds) add, rename or remove a guild. See backend/feuds.js.
 app.use('/api/feuds', createFeudsRouter(supabase ? createFeuds(supabase) : null));
 
-// ── CROSS-GUILD PLAYER LOOKUP ───────────────────────────────────────────────
-// "Where else has this name played?" — a name under three guilds in a year is a
-// mercenary, and one that moved from a guild you beat to a guild you lose to is
-// worth knowing about. Member-facing for the same reason the feuds are: it is
-// derived from scoreboards everyone can already read.
-app.get('/api/players/search', async (req, res) => {
-  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  try {
-    const q = String(req.query.q || '').trim();
-    // Answered without touching the database. A search box that fires on the
-    // first keystroke scans the whole table for a single letter, and the answer
-    // is useless anyway.
-    if (q.length < 2) return res.json({ players: [], query: q, too_short: q.length > 0 });
-
-    const { data, error } = await supabase.rpc('get_player_search', { p_query: q, p_limit: 25 });
-    if (error) throw error;
-    res.json({ players: data || [], query: q });
-  } catch (err) {
-    console.error('Player search error:', err.message);
-    res.status(500).json({ error: 'Search failed.' });
-  }
-});
-
-app.get('/api/players/:name/guilds', async (req, res) => {
-  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  try {
-    const name = decodeURIComponent(req.params.name);
-    const { data, error } = await supabase.rpc('get_player_guilds', {
-      p_guild_names: Object.keys(guildAliases()),
-      p_player: name,
-    });
-    if (error) throw error;
-
-    const guilds = data || [];
-    // Whether this name is one of OUR members, so the page can link to their
-    // full profile. Resolved through identities, which is the only thing that
-    // knows our aliases — an enemy name simply isn't in it.
-    const ids = identities ? await identities.load() : null;
-    const identity = ids ? ids.identityForName(name) : null;
-
-    res.json({
-      player_name: name,
-      guilds,
-      matches: guilds.reduce((n, g) => n + (Number(g.matches) || 0), 0),
-      member: identity ? { display_name: identity.display_name } : null,
-    });
-  } catch (err) {
-    console.error('Player guilds error:', err.message);
-    res.status(500).json({ error: 'Failed to load that player.' });
-  }
-});
-
 // Per-map win/loss record, for the War Record page.
 app.get('/api/maps/stats', async (req, res) => {
   if (!supabase) return res.status(503).json({ error: 'Database not configured.' });

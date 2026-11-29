@@ -1,6 +1,8 @@
 -- 26_feuds.sql — the Feuds page, kept by hand.
 --
--- The Feuds page as a list the guild writes itself:
+-- The Feuds page used to be read off the scoreboards: every enemy guild we had
+-- met, its W/L record and who it fielded, with officer tools to merge misread
+-- names. That is all gone. The page is now a list the guild writes itself:
 --
 --   feud_guilds          a guild on the page. Officers (the 'attendance'
 --                        capability) add, rename and remove these. `notes` is
@@ -18,6 +20,12 @@
 -- player's and a party's within their guild. Deleting a guild takes its
 -- players and parties with it; deleting a player takes them out of every
 -- party (the backend then removes any party left with fewer than two).
+--
+-- ── WHAT THIS REMOVES ───────────────────────────────────────────────────────
+-- The scoreboard-derived feud functions and the two enemy alias tables from
+-- 06_war_record.sql, which nothing reads any more. The alias tables' rows (the
+-- merged misreads) are deleted with them. normalise_guild_name and
+-- normalise_player_name stay: the Roster and Names page still use them.
 --
 -- Locked down like every other table (migration 12): RLS on with no policies,
 -- nothing granted to anon or authenticated. Only the backend's service key
@@ -83,3 +91,17 @@ alter table feud_players enable row level security;
 alter table feud_parties enable row level security;
 alter table feud_party_members enable row level security;
 revoke all on feud_guilds, feud_players, feud_parties, feud_party_members from anon, authenticated;
+
+-- ── THE OLD FEUDS ───────────────────────────────────────────────────────────
+-- Functions first: they read the alias tables.
+drop function if exists get_guild_feud_roster(text[], text, int);
+drop function if exists get_guild_feud_roster(text[], text);
+drop function if exists get_guild_feuds(text[]);
+drop function if exists get_guild_feud_coverage(text[]);
+drop function if exists get_guild_feud_matches(text[]);
+drop function if exists get_guild_match_sides(text[]);
+drop function if exists get_player_guilds(text[], text);
+drop function if exists get_player_search(text, int);
+
+drop table if exists enemy_guild_aliases;
+drop table if exists enemy_player_aliases;

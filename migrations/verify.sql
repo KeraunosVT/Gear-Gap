@@ -151,19 +151,6 @@ select '06 · wargame_matches.notes',
        (select count(*) from information_schema.columns
         where table_schema = 'public' and table_name = 'wargame_matches' and column_name = 'notes') = 1
 union all
-select '06 · enemy_guild_aliases table',
-       to_regclass('public.enemy_guild_aliases') is not null
-union all
-select '06 · enemy_player_aliases table',
-       to_regclass('public.enemy_player_aliases') is not null
-union all
--- Case-insensitive uniqueness on the alias. Without it `Vex` and `vex` can be
--- two rows pointing different ways, and the joins (which match on lower())
--- would resolve one of them arbitrarily.
-select '06 · enemy_player_aliases unique on lower(alias)',
-       (select count(*) from pg_indexes
-        where schemaname = 'public' and indexname = 'enemy_player_aliases_alias_lower_idx') = 1
-union all
 select '06 · normalise_guild_name(text)',
        (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname = 'normalise_guild_name') = 1
@@ -175,40 +162,10 @@ union all
 -- Argument counts are checked, not just existence. Every function that means
 -- "us" takes the guild alias list as a parameter on purpose — a zero-argument
 -- version would be one with our names baked into its body, which is what stops
--- a page from following Guild Settings.
-select '06 · get_guild_match_sides(text[])',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_match_sides' and p.pronargs = 1) = 1
-union all
-select '06 · get_guild_feuds(text[])',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_feuds' and p.pronargs = 1) = 1
-union all
-select '06 · get_guild_feud_matches(text[])',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_feud_matches' and p.pronargs = 1) = 1
-union all
-select '06 · get_guild_feud_coverage(text[])',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_feud_coverage' and p.pronargs = 1) = 1
-union all
--- The rest are checked as "exactly one, with this many arguments", for the
--- PGRST203 trap described at save_event above: each replaced an earlier version
--- with a different argument list, and both left defined means every call fails.
-select '06 · get_guild_feud_roster is the 3-arg version only',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_feud_roster') = 1
-       and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_guild_feud_roster' and p.pronargs = 3) = 1
-union all
-select '06 · get_player_guilds(text[], text)',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_player_guilds' and p.pronargs = 2) = 1
-union all
-select '06 · get_player_search(text, int)',
-       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname = 'get_player_search') = 1
-union all
+-- a page from following Guild Settings. Each is checked as "exactly one, with
+-- this many arguments", for the PGRST203 trap described at save_event above:
+-- each replaced an earlier version with a different argument list, and both
+-- left defined means every call fails.
 select '06 · get_guild_player_counts is the 1-arg version only',
        (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname = 'get_guild_player_counts') = 1
@@ -423,6 +380,20 @@ select '26 · unique lower(name) indexes on guilds, players and parties',
         where schemaname = 'public'
           and indexname in ('feud_guilds_name_lower_idx', 'feud_players_guild_name_idx', 'feud_parties_guild_name_idx')) = 3
 union all
+-- The old scoreboard-derived Feuds. Nothing reads these any more.
+select '26 · old enemy alias tables are gone',
+       to_regclass('public.enemy_guild_aliases') is null
+       and to_regclass('public.enemy_player_aliases') is null
+union all
+select '26 · old feud functions are gone',
+       not exists (
+         select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname in ('get_guild_feuds', 'get_guild_feud_coverage', 'get_guild_feud_matches',
+                             'get_guild_feud_roster', 'get_guild_match_sides', 'get_player_guilds',
+                             'get_player_search'))
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

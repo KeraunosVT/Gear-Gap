@@ -15,8 +15,6 @@ const FEATURE_PREFIXES = [
   { prefix: '/war-maps', label: 'War Map' },
   { prefix: '/unmapped-names', label: 'Names' },
   { prefix: '/identities', label: 'Names' },
-  { prefix: '/enemy-guilds', label: 'Names' },
-  { prefix: '/enemy-players', label: 'Names' },
   { prefix: '/loot', label: 'Loot Council' },
   { prefix: '/currency-awards', label: 'Loot Council' },
   { prefix: '/lucent-requests', label: 'Loot Council' },

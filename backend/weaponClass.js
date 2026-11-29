@@ -1,7 +1,7 @@
 // backend/weaponClass.js — a weapon pair's class name, from shared/weaponClasses.json.
 //
-// One lookup for the whole backend, so the war record, the feud pages and the
-// scouting post can't name the same pair two different ways. The JSON is keyed
+// One lookup for the whole backend, so the war record and the roster can't
+// name the same pair two different ways. The JSON is keyed
 // by both weapons with spaces stripped; either order is tried. A pair it doesn't
 // know prints as the two weapons rather than a guess.
 const weaponToClass = require('../shared/weaponClasses.json');
