@@ -36,6 +36,7 @@ const FEATURES = [
   require('./admin/signups'),
   require('./admin/schedule'),
   require('./admin/scouting'),
+  require('./admin/feuds'),
   require('./admin/polls'),
   require('./admin/warMaps'),
 ];

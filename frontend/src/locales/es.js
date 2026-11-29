@@ -758,11 +758,11 @@ export default {
   'map.textPlaceholder': 'Escribe y pulsa Enter',
   'map.hint': 'Rueda para hacer zoom · mantén Espacio o el botón central para desplazar · los marcadores se numeran por color · Supr elimina el dibujo seleccionado · Ctrl+S guarda',
   'signups.scoutNow': 'Publicar informe',
-  'signups.scoutTitle': 'Publicar ahora en Discord la alineación actual del rival y sus destacados',
+  'signups.scoutTitle': 'Publicar ahora en Discord lo que la página de Rivalidades tiene sobre el rival',
 
-  // Scouting report post (Feuds roster page and signups)
+  // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Informe de exploración',
-  'scout.explain': 'A quién han alineado en sus últimas partidas, los jugadores que destacan y vuestro historial contra ellos.',
+  'scout.explain': 'Sus notas de gremio, cada jugador registrado con su clase y notas, y sus grupos habituales, de la página de Rivalidades.',
   'scout.notePlaceholder': 'p. ej. Primero a sus sanadores',
   'scout.posted': 'Informe de exploración sobre {guild} publicado.',
   'scout.postedTo': 'Informe de exploración sobre {guild} publicado en #{channel}.',

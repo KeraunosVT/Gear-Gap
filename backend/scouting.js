@@ -1,61 +1,22 @@
 // backend/scouting.js — one enemy guild's scouting report, as a Discord post.
 //
-// The Feuds roster page (/war-record/feuds/:guild) already answers "who do they
-// field now, and which of them is the problem". This puts that answer in the
-// channel before a fight, when people are actually looking — by hand, with the
-// Post to Discord button on that page or on a signup with an opponent. There is
-// no automatic post.
-//
-// The page and the post read through the same loadRoster(), so they can't
-// disagree about who is marked. The marking rule itself lives in feudRoster.js.
+// What the guild has written about them on the Feuds page — the guild notes,
+// every player on file with their class and notes, and the parties they
+// usually run — put in the channel before a fight, when people are actually
+// looking. Sent by hand: the Post to Discord button on the Feuds page, or Post
+// scouting on a signup whose opponent is set. There is no automatic post.
 //
 // Knows nothing about the gateway: posting goes over REST (discord.js's
 // postToChannel), so the admin route needs no gateway connection.
-const { foldRoster, RECENT_GAMES, METRICS } = require('./feudRoster');
-const { className } = require('./weaponClass');
+const { createFeuds } = require('./feuds');
 const { postToChannel } = require('./discord');
 const guildConfig = require('./guildConfig');
 
-// Discord's embed limits, minus a margin for the "…and N more" line.
+// Discord's embed limits. The description is held well under its own 4096 so
+// it plus three full fields stays inside the 6000 an embed may carry in all.
 const FIELD_MAX = 1024;
-const MAX_WATCH = 10;
-const MAX_LAPSED = 6;
-
-const METRIC_LABEL = { kills: 'kills', damage_dealt: 'damage', healing: 'healing' };
-
-// Same fold as the page: whitespace collapsed, case ignored. A canonical name
-// typed with different spacing still finds its record.
-const sameGuild = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase()
-  === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
-
-async function loadRoster(supabase, enemy) {
-  const { data, error } = await supabase.rpc('get_guild_feud_roster', {
-    p_guild_names: Object.keys(guildConfig.aliasMap()),
-    p_enemy: enemy,
-    p_recent: RECENT_GAMES,
-  });
-  if (error) throw error;
-  // Rows arrive grouped by player AND weapon pair. classify is passed in rather
-  // than imported by feudRoster, so shared/weaponClasses.json stays the only
-  // class vocabulary.
-  return foldRoster(data || [], { enemyGuild: enemy, classify: className });
-}
-
-// The head-to-head line (met, W/L/D, kills). Null when there's no record yet —
-// a guild you've never fought still gets a post, it just says so.
-async function loadRecord(supabase, enemy) {
-  const { data, error } = await supabase.rpc('get_guild_feuds', {
-    p_guild_names: Object.keys(guildConfig.aliasMap()),
-  });
-  if (error) throw error;
-  return (data || []).find((f) => sameGuild(f.enemy_guild, enemy)) || null;
-}
-
-async function loadScouting(supabase, enemy) {
-  const [roster, record] = await Promise.all([loadRoster(supabase, enemy), loadRecord(supabase, enemy)]);
-  // The record carries the canonical spelling; prefer it for the title.
-  return { enemy: record?.enemy_guild || enemy, roster, record };
-}
+const DESC_MAX = 2400;
+const PLAYER_NOTE_MAX = 120;
 
 // Up to `limit` whole lines that fit in `max` characters, then one line saying
 // how many were left out. Whole lines only — cutting mid-line would halve a
@@ -76,20 +37,17 @@ function fitLines(lines, { max = FIELD_MAX, limit = Infinity } = {}) {
   return out.join('\n');
 }
 
-// Names come off OCR'd scoreboards; one with an underscore or asterisk would
-// otherwise italicise half the post.
+// Names are typed by members and copied from the game; one with an underscore
+// or asterisk would otherwise italicise half the post. Notes are left as
+// written, so a member's own **bold** still reads as bold.
 const md = (s) => String(s ?? '').replace(/([\\*_`~|>])/g, '\\$1');
 
-const markText = (standout) => METRICS
-  .filter((m) => standout?.[m])
-  .map((m) => `${METRIC_LABEL[m]} ${standout[m]}×`)
-  .join(' · ');
-
-const bestRatio = (p) => Math.max(0, ...Object.values(p.standout || {}));
+const clip = (s, max) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
 function classMixLine(players) {
   const counts = {};
-  players.forEach((p) => { counts[p.main_class] = (counts[p.main_class] || 0) + 1; });
+  players.forEach((p) => { counts[p.class] = (counts[p.class] || 0) + 1; });
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([name, n]) => `${n} ${md(name)}`)
@@ -99,76 +57,53 @@ function classMixLine(players) {
 /**
  * The post itself. Pure — no I/O — so the wording is testable.
  *
- * @param {string} enemy
- * @param {object} roster  loadRoster() output (foldRoster's shape).
- * @param {object|null} record  A get_guild_feuds row, or null.
+ * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
+ *   notes, players [{ id, name, class, notes }], parties [{ name, player_ids }].
  * @param {{ title: string, startsAt: string|Date|null }} [event]  The signup
  *   this is for, when there is one.
  * @param {string} [note]  The officer's own line, posted as message text.
  * @param {string} [house]  Footer branding.
- * @param {string} [pageUrl]  Absolute link to the roster page, if known.
+ * @param {string} [pageUrl]  Absolute link to the guild on the Feuds page.
  */
-function buildScoutingPost({ enemy, roster, record = null, event = null, note = '', house = '', pageUrl = null }) {
-  const players = roster?.players || [];
-  const recentGames = roster?.recent_games || RECENT_GAMES;
-  const current = players.filter((p) => p.recent_appearances > 0);
+function buildScoutingPost({ guild, event = null, note = '', house = '', pageUrl = null }) {
+  const players = guild?.players || [];
+  const parties = guild?.parties || [];
+  const notes = String(guild?.notes || '').trim();
 
   const desc = [];
   if (event?.title) {
     const unix = event.startsAt ? Math.floor(new Date(event.startsAt).getTime() / 1000) : null;
     desc.push(unix ? `**${md(event.title)}** · <t:${unix}:F> · <t:${unix}:R>` : `**${md(event.title)}**`);
   }
-  if (record && Number(record.met) > 0) {
-    desc.push(`Head-to-head: **${record.wins}W ${record.losses}L ${record.draws}D** over ${record.met} `
-      + `match${Number(record.met) === 1 ? '' : 'es'} · kills ${record.kills_for}–${record.kills_against}`
-      + (record.last_met ? ` · last met ${record.last_met}` : ''));
-  } else {
-    desc.push('No matches against them on record yet.');
-  }
+  if (notes) desc.push(notes);
+  if (!notes && !players.length) desc.push('Nothing on file for them yet — add what you know on the Feuds page.');
 
   const fields = [];
   if (players.length) {
+    fields.push({ name: 'Classes', value: classMixLine(players).slice(0, FIELD_MAX) });
     fields.push({
-      name: `Fielding now — last ${recentGames} games`,
-      value: current.length
-        ? `**${current.length}** players · ${classMixLine(current)}`.slice(0, FIELD_MAX)
-        : `Nobody seen in the last ${recentGames} games.`,
+      name: `Players (${players.length})`,
+      value: fitLines(players.map((p) => {
+        const line = `**${md(p.name)}** · ${md(p.class)}`;
+        const said = oneLine(p.notes);
+        return said ? `${line} — ${clip(said, PLAYER_NOTE_MAX)}` : line;
+      })),
     });
-
-    // Standouts on the CURRENT roster lead: those are the ones you'll meet.
-    const watch = current.filter((p) => p.standout).sort((a, b) => bestRatio(b) - bestRatio(a));
-    fields.push({
-      name: '▲ Watch for',
-      value: watch.length
-        ? fitLines(watch.map((p) => `**${md(p.player_name)}** (${md(p.main_class)}) — ${markText(p.standout)}`
-          + (p.sub_for ? ` · subbing from ${md(p.sub_for)}` : '')), { limit: MAX_WATCH })
-        // Said outright: an even guild marking nobody is the answer, not a gap.
-        : 'Nobody on their current roster stands out — an even guild.',
-    });
-
-    // Marked players who haven't turned up lately. Short, because they may
-    // never come back — but a guild that rests its carries is worth knowing.
-    const lapsed = players.filter((p) => p.standout && !(p.recent_appearances > 0))
-      .sort((a, b) => bestRatio(b) - bestRatio(a));
-    if (lapsed.length) {
-      const names = lapsed.slice(0, MAX_LAPSED).map((p) => `${md(p.player_name)} (${md(p.main_class)})`).join(', ');
-      fields.push({
-        name: 'Marked, but not seen lately',
-        value: (names + (lapsed.length > MAX_LAPSED ? `, and ${lapsed.length - MAX_LAPSED} more` : '')).slice(0, FIELD_MAX),
-      });
-    }
-  } else {
-    desc.push('No players on record for them.');
   }
 
-  const ratio = roster?.standout_ratio || 2;
-  const floor = roster?.min_appearances || 5;
+  const nameOf = new Map(players.map((p) => [p.id, p.name]));
+  const partyLines = parties
+    .map((pt) => ({ name: pt.name, members: (pt.player_ids || []).map((id) => nameOf.get(id)).filter(Boolean) }))
+    .filter((pt) => pt.members.length)
+    .map((pt) => `**${md(pt.name)}** — ${pt.members.map(md).join(', ')}`);
+  if (partyLines.length) fields.push({ name: 'Usual parties', value: fitLines(partyLines) });
+
   const embed = {
-    title: `🔭 Scouting: ${enemy}`.slice(0, 256),
-    description: desc.join('\n').slice(0, 4096),
+    title: `🔭 Scouting: ${guild?.name || 'Unknown guild'}`.slice(0, 256),
+    description: clip(desc.join('\n\n'), DESC_MAX),
     color: 0xc9973a,
     fields,
-    footer: { text: `▲ = ${ratio}× their guild's median per match, over ${floor}+ matches${house ? ` · ${house}` : ''}`.slice(0, 2048) },
+    footer: { text: `From the Feuds page${house ? ` · ${house}` : ''}`.slice(0, 2048) },
     timestamp: new Date().toISOString(),
   };
   if (pageUrl) embed.url = pageUrl;
@@ -177,33 +112,46 @@ function buildScoutingPost({ enemy, roster, record = null, event = null, note = 
   return { content: content || undefined, embeds: [embed] };
 }
 
-// An absolute link to the roster page, or null. APP_URL defaults to '/' for
-// the login redirect, and a relative link means nothing inside Discord.
-function rosterPageUrl(enemy) {
+// An absolute link to the guild on the Feuds page, or null. APP_URL defaults
+// to '/' for the login redirect, and a relative link means nothing inside
+// Discord.
+function feudsPageUrl(guildId) {
   const base = process.env.APP_URL || '';
   if (!/^https?:\/\//i.test(base)) return null;
-  return `${base.replace(/\/+$/, '')}/war-record/feuds/${encodeURIComponent(enemy)}`;
+  return `${base.replace(/\/+$/, '')}/war-record/feuds/${encodeURIComponent(guildId)}`;
+}
+
+// The guild, by id (the Feuds page's button) or by name (a signup's opponent,
+// which is free text). Throws a 404 the button can show when it isn't on the
+// page: a post with nothing in it helps nobody.
+async function loadScoutingGuild(supabase, { guildId = null, enemy = '' }) {
+  const feuds = createFeuds(supabase);
+  if (guildId) return feuds.getGuild(guildId);
+  const name = String(enemy || '').trim();
+  if (!name) throw Object.assign(new Error('Name the guild to scout.'), { status: 400 });
+  const guild = await feuds.findGuildByName(name);
+  if (!guild) {
+    throw Object.assign(new Error(`${name} isn't on the Feuds page yet. An officer can add it there, then post again.`), { status: 404 });
+  }
+  return guild;
 }
 
 // Load, build, post. Throws on a bad channel or Discord refusing; the caller
-// decides whether that is a 502 (the button) or a log line (the sweep).
-async function postScouting(supabase, { enemy, channelId, event = null, note = '' }) {
-  const name = String(enemy || '').trim();
-  if (!name) throw Object.assign(new Error('Name the guild to scout.'), { status: 400 });
-  const { enemy: canonical, roster, record } = await loadScouting(supabase, name);
+// decides how to answer.
+async function postScouting(supabase, { guildId = null, enemy = '', channelId, event = null, note = '' }) {
+  const guild = await loadScoutingGuild(supabase, { guildId, enemy });
   const payload = buildScoutingPost({
-    enemy: canonical, roster, record, event, note,
+    guild, event, note,
     house: guildConfig.get().house,
-    pageUrl: rosterPageUrl(canonical),
+    pageUrl: feudsPageUrl(guild.id),
   });
   await postToChannel(channelId, payload);
-  return { enemy: canonical };
+  return { enemy: guild.name };
 }
 
 module.exports = {
-  loadRoster,
-  loadScouting,
   buildScoutingPost,
+  loadScoutingGuild,
   postScouting,
   fitLines,
 };

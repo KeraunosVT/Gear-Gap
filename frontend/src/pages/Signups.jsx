@@ -194,15 +194,16 @@ export default function Signups() {
   const [formReminder, setFormReminder] = useState('1440');
   const [opening, setOpening] = useState(false);
 
-  // Enemy guilds already on the Feuds page, offered when setting a night's
-  // opponent so the name matches their record. Free text still works — a first
-  // meeting has no record yet. Soft-failed: suggestions are a convenience.
+  // Guilds on the Feuds page, offered when setting a night's opponent so the
+  // name matches what Post scouting looks up. Free text still works — but a
+  // guild that isn't on the page has nothing to post until an officer adds it.
+  // Soft-failed: suggestions are a convenience.
   const [enemyGuilds, setEnemyGuilds] = useState([]);
   const [scoutFor, setScoutFor] = useState(null);
   useEffect(() => {
     if (!isOfficer) return;
-    axios.get('/api/guilds/feuds')
-      .then((res) => setEnemyGuilds((res.data.feuds || []).map((f) => f.enemy_guild).filter(Boolean)))
+    axios.get('/api/feuds')
+      .then((res) => setEnemyGuilds((res.data.guilds || []).map((g) => g.name).filter(Boolean)))
       .catch(() => {});
   }, [isOfficer]);
 

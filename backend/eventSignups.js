@@ -880,9 +880,10 @@ module.exports = function createEventSignups(supabase, identities = null, loa = 
       }
     },
 
-    // Who this night is against — an enemy guild's name as the Feuds page
-    // shows it, or null. Free text rather than a key: there is no enemy guild
-    // table, only names on scoreboards, and a first meeting has no record yet.
+    // Who this night is against — an enemy guild's name, or null. Free text
+    // rather than a key into feud_guilds: a night can be against a guild
+    // nobody has put on the Feuds page yet. Post scouting looks the name up
+    // there, ignoring case and spacing.
     async setOpponent(id, name) {
       const opponent = String(name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
       const { data, error } = await supabase.from('signup_events')

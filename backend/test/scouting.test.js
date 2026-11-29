@@ -1,11 +1,12 @@
-// backend/test/scouting.test.js — the scouting report, and when it goes out.
+// backend/test/scouting.test.js — the scouting report built from the Feuds
+// page, and the buttons that send it.
 //
 // The claims worth holding:
-//   - the post leads with who they field NOW, and names standouts from that
-//     roster only — a marked player who hasn't turned up lately is listed
-//     separately, not mixed in with the ones you'll actually meet;
-//   - an even guild says so rather than posting an empty list;
-//   - posting for a signup takes its opponent and refuses one without.
+//   - the post carries what members wrote: the guild notes, every player with
+//     class and notes, and the usual parties by name;
+//   - a guild with nothing on file says so rather than posting an empty embed;
+//   - a signup's opponent is looked up on the Feuds page ignoring case and
+//     spacing, and one that isn't there is refused, not posted blank.
 
 const { test, describe, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -44,125 +45,89 @@ require.cache[CFG] = {
 const { buildScoutingPost, fitLines } = require('../scouting');
 const createEventSignups = require('../eventSignups');
 const createAdminRouter = require('../admin');
-
-// ── A small in-memory Supabase: enough of the query builder for these paths ─
-let TABLES;
-let RPC;
-function fakeSupabase() {
-  return {
-    rpc: async (name) => ({ data: RPC[name] || [], error: null }),
-    from(name) {
-      const rows = TABLES[name];
-      const state = { patch: null, tests: [] };
-      const matching = () => rows.filter((r) => state.tests.every((t) => t(r)));
-      const run = () => {
-        const hit = matching();
-        if (state.patch) hit.forEach((r) => Object.assign(r, state.patch));
-        return { data: hit.map((r) => ({ ...r })), error: null };
-      };
-      const time = (v) => Date.parse(v);
-      const q = {
-        select: () => q,
-        update: (patch) => { state.patch = patch; return q; },
-        eq: (f, v) => { state.tests.push((r) => String(r[f]) === String(v)); return q; },
-        neq: (f, v) => { state.tests.push((r) => String(r[f]) !== String(v)); return q; },
-        is: (f, v) => { state.tests.push((r) => (r[f] ?? null) === v); return q; },
-        not: (f, op, v) => { state.tests.push((r) => (r[f] ?? null) !== v); return q; },
-        gt: (f, v) => { state.tests.push((r) => r[f] != null && time(r[f]) > time(v)); return q; },
-        lte: (f, v) => { state.tests.push((r) => r[f] != null && time(r[f]) <= time(v)); return q; },
-        single: () => {
-          const { data } = run();
-          return Promise.resolve(data.length ? { data: data[0], error: null } : { data: null, error: { message: 'none' } });
-        },
-        then: (resolve) => Promise.resolve(run()).then(resolve),
-      };
-      return q;
-    },
-  };
-}
+const { createFakeDb } = require('./fakeFeudsDb');
 
 const inMinutes = (m) => new Date(Date.now() + m * 60_000).toISOString();
 
-// A player as foldRoster returns them — only the fields the post reads.
-const player = (name, { recent = 1, cls = 'Paladin', standout, sub_for = null } = {}) => ({
-  player_name: name, recent_appearances: recent, main_class: cls, sub_for, ...(standout ? { standout } : {}),
-});
-const roster = (players) => ({ players, recent_games: 3, standout_ratio: 2, min_appearances: 5 });
-const RECORD = { enemy_guild: 'Iron Vow', met: 7, wins: 4, losses: 2, draws: 1, kills_for: 310, kills_against: 255, last_met: '2026-10-30' };
+const player = (id, name, cls, notes = '') => ({ id, name, class: cls, notes });
+const GUILD = {
+  id: 'g1',
+  name: 'Iron Vow',
+  notes: 'Heavy on ranged.\nTheir caller pushes left early.',
+  players: [
+    player('p1', 'Alpha', 'Scout', 'Main caller.'),
+    player('p2', 'Bravo', 'Templar', 'Healer — focus them.'),
+    player('p3', 'Charlie', 'Scout'),
+  ],
+  parties: [{ name: 'Ridge group', player_ids: ['p1', 'p3'] }],
+};
 
 describe('buildScoutingPost', () => {
-  test('leads with the head-to-head and who they field now', () => {
-    const { embeds } = buildScoutingPost({
-      enemy: 'Iron Vow',
-      record: RECORD,
-      roster: roster([player('A'), player('B', { cls: 'Ranger' }), player('C'), player('Old', { recent: 0 })]),
-    });
-    const [embed] = embeds;
+  test('carries the guild notes, the class mix, every player and the parties', () => {
+    const [embed] = buildScoutingPost({ guild: GUILD }).embeds;
     assert.equal(embed.title, '🔭 Scouting: Iron Vow');
-    assert.match(embed.description, /\*\*4W 2L 1D\*\* over 7 matches · kills 310–255 · last met 2026-10-30/);
-    assert.equal(embed.fields[0].name, 'Fielding now — last 3 games');
-    // Three current players, not four: "Old" hasn't been seen in the window.
-    assert.equal(embed.fields[0].value, '**3** players · 2 Paladin · 1 Ranger');
+    assert.equal(embed.description, 'Heavy on ranged.\nTheir caller pushes left early.');
+    assert.deepEqual(embed.fields.map((f) => f.name), ['Classes', 'Players (3)', 'Usual parties']);
+    assert.equal(embed.fields[0].value, '2 Scout · 1 Templar');
+    assert.deepEqual(embed.fields[1].value.split('\n'), [
+      '**Alpha** · Scout — Main caller.',
+      '**Bravo** · Templar — Healer — focus them.',
+      '**Charlie** · Scout',
+    ]);
+    assert.equal(embed.fields[2].value, '**Ridge group** — Alpha, Charlie');
+    assert.equal(embed.footer.text, 'From the Feuds page');
   });
 
-  test('watch list is the CURRENT roster\'s standouts, biggest margin first', () => {
-    const { embeds } = buildScoutingPost({
-      enemy: 'Iron Vow', record: RECORD,
-      roster: roster([
-        player('Mild', { standout: { kills: 2.1 } }),
-        player('Wrecker', { standout: { kills: 2.4, damage_dealt: 3.5 } }),
-        player('Benched', { recent: 0, standout: { healing: 4 } }),
-        player('Loaner', { standout: { kills: 2.2 }, sub_for: 'Other Guild' }),
-      ]),
-    });
-    const watch = embeds[0].fields[1];
-    assert.equal(watch.name, '▲ Watch for');
-    const lines = watch.value.split('\n');
-    assert.equal(lines[0], '**Wrecker** (Paladin) — kills 2.4× · damage 3.5×');
-    assert.equal(lines[1], '**Loaner** (Paladin) — kills 2.2× · subbing from Other Guild');
-    assert.equal(lines[2], '**Mild** (Paladin) — kills 2.1×');
-    assert.ok(!watch.value.includes('Benched'), 'a player not seen lately is not on the watch list');
-    // ...but is still named, in its own field.
-    assert.equal(embeds[0].fields[2].name, 'Marked, but not seen lately');
-    assert.equal(embeds[0].fields[2].value, 'Benched (Paladin)');
+  test('a player in two parties is named in both', () => {
+    const guild = { ...GUILD, parties: [...GUILD.parties, { name: 'Front line', player_ids: ['p1', 'p2'] }] };
+    const parties = buildScoutingPost({ guild }).embeds[0].fields[2].value.split('\n');
+    assert.deepEqual(parties, ['**Ridge group** — Alpha, Charlie', '**Front line** — Alpha, Bravo']);
   });
 
-  test('an even guild says so instead of posting an empty list', () => {
-    const { embeds } = buildScoutingPost({ enemy: 'Iron Vow', record: RECORD, roster: roster([player('A'), player('B')]) });
-    assert.equal(embeds[0].fields[1].value, 'Nobody on their current roster stands out — an even guild.');
-    assert.equal(embeds[0].fields.length, 2, 'no "not seen lately" field when nobody is marked');
+  test('a guild with nothing on file says so', () => {
+    const [embed] = buildScoutingPost({ guild: { id: 'g', name: 'New Kids', notes: '', players: [], parties: [] } }).embeds;
+    assert.match(embed.description, /Nothing on file for them yet/);
+    assert.deepEqual(embed.fields, []);
   });
 
-  test('a guild never met still gets a post that says so', () => {
-    const { embeds } = buildScoutingPost({ enemy: 'New Kids', record: null, roster: roster([]) });
-    assert.match(embeds[0].description, /No matches against them on record yet\./);
-    assert.match(embeds[0].description, /No players on record for them\./);
-    assert.deepEqual(embeds[0].fields, []);
+  test('long player notes are cut to one short line', () => {
+    const guild = { ...GUILD, players: [player('p1', 'Alpha', 'Scout', `first line\n${'x'.repeat(300)}`)], parties: [] };
+    const line = buildScoutingPost({ guild }).embeds[0].fields[1].value;
+    assert.ok(!line.includes('\n'), 'one line per player');
+    assert.ok(line.endsWith('…'));
+    assert.ok(line.length < 160);
   });
 
-  test('the event line uses Discord timestamps, and names are escaped', () => {
+  test('the event line uses Discord timestamps and leads; names are escaped', () => {
     const startsAt = '2026-11-07T01:00:00.000Z';
     const unix = Date.parse(startsAt) / 1000;
-    const { embeds } = buildScoutingPost({
-      enemy: 'Iron Vow', record: RECORD,
-      roster: roster([player('x_Slayer_x', { standout: { kills: 3 } })]),
-      event: { title: 'Guild War', startsAt },
-    });
-    assert.equal(embeds[0].description.split('\n')[0], `**Guild War** · <t:${unix}:F> · <t:${unix}:R>`);
-    assert.match(embeds[0].fields[1].value, /\*\*x\\_Slayer\\_x\*\*/);
+    const guild = { ...GUILD, players: [player('p1', 'x_Slayer_x', 'Scout')], parties: [] };
+    const [embed] = buildScoutingPost({ guild, event: { title: 'Guild War', startsAt } }).embeds;
+    assert.equal(embed.description.split('\n')[0], `**Guild War** · <t:${unix}:F> · <t:${unix}:R>`);
+    assert.match(embed.fields[1].value, /\*\*x\\_Slayer\\_x\*\*/);
   });
 
-  test('the officer\'s note is the message text; none means none', () => {
-    const base = { enemy: 'Iron Vow', record: RECORD, roster: roster([]) };
-    assert.equal(buildScoutingPost({ ...base, note: '  Healers on the left  ' }).content, 'Healers on the left');
-    assert.equal(buildScoutingPost(base).content, undefined);
+  test("the officer's note is the message text; none means none", () => {
+    assert.equal(buildScoutingPost({ guild: GUILD, note: '  Healers on the left  ' }).content, 'Healers on the left');
+    assert.equal(buildScoutingPost({ guild: GUILD }).content, undefined);
   });
 
-  test('links the roster page only when given an absolute URL', () => {
-    const base = { enemy: 'Iron Vow', record: RECORD, roster: roster([]) };
-    assert.equal(buildScoutingPost(base).embeds[0].url, undefined);
-    assert.equal(buildScoutingPost({ ...base, pageUrl: 'https://x.test/war-record/feuds/Iron%20Vow' }).embeds[0].url,
-      'https://x.test/war-record/feuds/Iron%20Vow');
+  test('links the Feuds page only when given an absolute URL, and brands the footer', () => {
+    assert.equal(buildScoutingPost({ guild: GUILD }).embeds[0].url, undefined);
+    const [embed] = buildScoutingPost({ guild: GUILD, pageUrl: 'https://x.test/war-record/feuds/g1', house: 'For The Plot' }).embeds;
+    assert.equal(embed.url, 'https://x.test/war-record/feuds/g1');
+    assert.equal(embed.footer.text, 'From the Feuds page · For The Plot');
+  });
+
+  test('stays inside Discord’s limits with a huge roster and long notes', () => {
+    const players = Array.from({ length: 200 }, (_, i) => player(`p${i}`, `Player${i}`, 'Scout', 'y'.repeat(100)));
+    const [embed] = buildScoutingPost({ guild: { ...GUILD, notes: 'n'.repeat(5000), players, parties: [] } }).embeds;
+    const total = embed.title.length + embed.description.length + embed.footer.text.length
+      + embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+    assert.ok(embed.description.length <= 4096);
+    embed.fields.forEach((f) => assert.ok(f.value.length <= 1024, `${f.name} is ${f.value.length}`));
+    assert.ok(total <= 6000, `embed is ${total} characters`);
+    assert.match(embed.fields[1].value, /…and \d+ more$/);
   });
 });
 
@@ -172,7 +137,7 @@ describe('fitLines', () => {
   });
 
   test('never exceeds the character limit, and never cuts a line', () => {
-    const lines = Array.from({ length: 50 }, (_, i) => `player-${String(i).padStart(2, '0')} — kills 2.5×`);
+    const lines = Array.from({ length: 50 }, (_, i) => `player-${String(i).padStart(2, '0')} — Scout`);
     const out = fitLines(lines, { max: 200 });
     assert.ok(out.length <= 200, `got ${out.length} chars`);
     const kept = out.split('\n');
@@ -189,12 +154,9 @@ describe('fitLines', () => {
 describe('signup opponent', () => {
   let signups;
   beforeEach(() => {
-    TABLES = {
-      signup_events: [
-        { id: 'war', status: 'open', opponent_guild: 'Iron Vow', starts_at: inMinutes(30) },
-      ],
-    };
-    signups = createEventSignups(fakeSupabase());
+    signups = createEventSignups(createFakeDb({
+      signup_events: [{ id: 'war', status: 'open', opponent_guild: 'Iron Vow', starts_at: inMinutes(30) }],
+    }));
   });
 
   test('tidies the name', async () => {
@@ -209,13 +171,15 @@ describe('signup opponent', () => {
 });
 
 describe('POST /scouting/post', () => {
-  const handler = (path) => {
-    const router = createAdminRouter(fakeSupabase(), { listTextChannels: () => [] }, { priorities: new Set() }, { load: async () => ({}) });
-    return router.stack.find((l) => l.route?.path === path && l.route.methods.post).route.stack[0].handle;
+  const G1 = '00000000-0000-4000-8000-000000000001';
+  let db;
+  const handler = () => {
+    const router = createAdminRouter(db, { listTextChannels: () => [] }, { priorities: new Set() }, { load: async () => ({}) });
+    return router.stack.find((l) => l.route?.path === '/scouting/post' && l.route.methods.post).route.stack[0].handle;
   };
   const call = (body) => new Promise((resolve, reject) => {
     let status = 200;
-    Promise.resolve(handler('/scouting/post')({ body, user: { id: 'o' } }, {
+    Promise.resolve(handler()({ body, user: { id: 'o' } }, {
       status(s) { status = s; return this; },
       json: (b) => resolve({ status, body: b }),
     })).catch(reject);
@@ -225,25 +189,38 @@ describe('POST /scouting/post', () => {
     posted.length = 0;
     refusePost = false;
     scoutingChannel = null;
-    RPC = { get_guild_feuds: [RECORD], get_guild_feud_roster: [] };
-    TABLES = {
+    db = createFakeDb({
+      feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
+      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '' }],
       signup_events: [
-        { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'Iron Vow', starts_at: inMinutes(40) },
+        { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'iron   VOW', starts_at: inMinutes(40) },
+        { id: 'stranger', title: 'Guild War', status: 'open', opponent_guild: 'Nobody Knows', starts_at: inMinutes(40) },
         { id: 'bare', title: 'Riftstone', status: 'open', opponent_guild: null, starts_at: inMinutes(40) },
       ],
-    };
+    });
   });
 
-  test('posting for a signup uses its opponent and adds the event line', async () => {
+  test("posting for a signup finds its opponent on the Feuds page and adds the event line", async () => {
     const res = await call({ signup_id: 'war', channel_id: 'chan' });
     assert.equal(res.status, 200);
+    assert.equal(res.body.enemy, 'Iron Vow', "the Feuds page's own spelling");
     assert.equal(posted.length, 1);
     assert.equal(posted[0].channelId, 'chan');
-    assert.equal(posted[0].payload.embeds[0].title, '🔭 Scouting: Iron Vow');
-    assert.match(posted[0].payload.embeds[0].description, /^\*\*Guild War\*\* · <t:\d+:F>/);
+    const [embed] = posted[0].payload.embeds;
+    assert.equal(embed.title, '🔭 Scouting: Iron Vow');
+    assert.match(embed.description, /^\*\*Guild War\*\* · <t:\d+:F>/);
+    assert.match(embed.description, /Heavy ranged\./);
+    assert.equal(embed.fields[1].value, '**Alpha** · Scout');
   });
 
-  test('a refused post reports Discord\'s reason', async () => {
+  test("an opponent who isn't on the Feuds page is refused, saying so", async () => {
+    const res = await call({ signup_id: 'stranger', channel_id: 'chan' });
+    assert.equal(res.status, 404);
+    assert.match(res.body.error, /Nobody Knows isn't on the Feuds page yet/);
+    assert.equal(posted.length, 0);
+  });
+
+  test("a refused post reports Discord's reason", async () => {
     refusePost = true;
     const res = await call({ signup_id: 'war', channel_id: 'chan' });
     assert.equal(res.status, 502);
@@ -257,16 +234,22 @@ describe('POST /scouting/post', () => {
   });
 
   test('no channel picked and none configured is refused', async () => {
-    const res = await call({ guild: 'Iron Vow' });
+    const res = await call({ guild_id: G1 });
     assert.equal(res.status, 400);
     assert.equal(posted.length, 0);
   });
 
-  test('from the Feuds page: just a guild, falling back to the Scouting channel', async () => {
+  test('from the Feuds page: the guild by id, falling back to the Scouting channel', async () => {
     scoutingChannel = 'scout-chan';
-    const res = await call({ guild: 'iron  vow' });
+    const res = await call({ guild_id: G1 });
     assert.equal(res.status, 200);
-    assert.equal(res.body.enemy, 'Iron Vow', 'resolved to the record\'s own spelling');
+    assert.equal(res.body.enemy, 'Iron Vow');
     assert.equal(posted[0].channelId, 'scout-chan');
+  });
+
+  test('a guild id that has been removed is a 404', async () => {
+    const res = await call({ guild_id: '00000000-0000-4000-8000-0000000000ff', channel_id: 'chan' });
+    assert.equal(res.status, 404);
+    assert.equal(posted.length, 0);
   });
 });

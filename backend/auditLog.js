@@ -26,6 +26,7 @@ const FEATURE_PREFIXES = [
   { prefix: '/attendance', label: 'Attendance' },
   { prefix: '/signups', label: 'Attendance' },
   { prefix: '/scouting', label: 'Scouting' },
+  { prefix: '/feuds', label: 'Feuds' },
   { prefix: '/gear-ilvl', label: 'Gear Levels' },
   { prefix: '/event-schedule', label: 'LOA Schedule' },
   { prefix: '/members', label: 'Members' },

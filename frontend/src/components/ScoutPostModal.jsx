@@ -8,14 +8,14 @@ import { useT } from '../i18n';
 const FIELD = 'w-full bg-hall border border-line rounded-lg px-3 py-2 text-bone focus:outline-none focus:border-brass';
 
 // ── POST A SCOUTING REPORT TO DISCORD ───────────────────────────────────────
-// One enemy guild's current roster and standouts, as a Discord post. Opened
-// from the Feuds roster page (`guild`) or from a signup with an opponent
-// (`signupId`, which adds the event's name and start time to the post and
-// stops the automatic one going out as well).
+// What the Feuds page has on one enemy guild — its notes, players and usual
+// parties — as a Discord post. Opened from the Feuds page (`guildId`) or from
+// a signup with an opponent (`signupId`, which adds the event's name and start
+// time, and finds the guild on the Feuds page by name).
 //
-// The post is built server-side from the same read the roster page uses
+// The post is built server-side from the same tables the page reads
 // (backend/scouting.js), so what's posted matches what the officer is looking at.
-export default function ScoutPostModal({ guild, signupId = null, onClose, onPosted }) {
+export default function ScoutPostModal({ guild, guildId = null, signupId = null, onClose, onPosted }) {
   const { t } = useT();
   const [channels, setChannels] = useState([]);
   const [channelId, setChannelId] = useState('');
@@ -41,7 +41,9 @@ export default function ScoutPostModal({ guild, signupId = null, onClose, onPost
     if (!channelId) { setError(t('cal.needChannel')); return; }
     setSaving(true); setError('');
     try {
-      const body = signupId ? { signup_id: signupId, channel_id: channelId, note } : { guild, channel_id: channelId, note };
+      const body = signupId
+        ? { signup_id: signupId, channel_id: channelId, note }
+        : guildId ? { guild_id: guildId, channel_id: channelId, note } : { guild, channel_id: channelId, note };
       const res = await axios.post('/api/admin/scouting/post', body);
       const ch = channels.find((c) => c.id === channelId);
       onPosted(t(ch ? 'scout.postedTo' : 'scout.posted', { guild: res.data.enemy || guild, channel: ch?.name }));

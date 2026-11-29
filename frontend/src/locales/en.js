@@ -762,11 +762,11 @@ export default {
   'map.textPlaceholder': 'Type, then Enter',
   'map.hint': 'Scroll to zoom · hold Space or the middle mouse button to pan · markers count up per color · Del removes the selected drawing · Ctrl+S saves',
   'signups.scoutNow': 'Post scouting',
-  'signups.scoutTitle': "Post the opponent's current roster and standouts to Discord now",
+  'signups.scoutTitle': 'Post what the Feuds page has on the opponent to Discord now',
 
-  // Scouting report post (Feuds roster page and signups)
+  // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Scouting report',
-  'scout.explain': 'Who they have fielded in their last few games, the players who stand out, and your record against them.',
+  'scout.explain': 'Their guild notes, every player on file with class and notes, and their usual parties, from the Feuds page.',
   'scout.notePlaceholder': 'e.g. Focus their healers first',
   'scout.posted': 'Scouting report on {guild} posted.',
   'scout.postedTo': 'Scouting report on {guild} posted to #{channel}.',

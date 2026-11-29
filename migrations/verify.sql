@@ -401,6 +401,28 @@ select '25 · war-maps bucket exists AND is private',
        (select count(*) from storage.buckets where id = 'war-maps' and public = false) = 1
 union all
 
+-- ── 26_feuds ────────────────────────────────────────────────────────────────
+-- Read and written by the Feuds page, its Post to Discord button and the
+-- Post scouting button on a signup.
+select '26 · feud_guilds, feud_players, feud_parties, feud_party_members tables',
+       (select count(*) from information_schema.tables
+        where table_schema = 'public'
+          and table_name in ('feud_guilds', 'feud_players', 'feud_parties', 'feud_party_members')) = 4
+union all
+-- Who added and last changed things is shown on the page; a missing column
+-- fails every read that names it.
+select '26 · feud_players carries class, notes and who added and changed it',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players'
+          and column_name in ('guild_id', 'name', 'class', 'notes', 'created_by_name', 'updated_by_name', 'updated_at')) = 7
+union all
+-- Case-insensitive uniqueness, so "Iron Vow" can't be added twice as
+-- "iron vow", and a guild can't list one player twice.
+select '26 · unique lower(name) indexes on guilds, players and parties',
+       (select count(*) from pg_indexes
+        where schemaname = 'public'
+          and indexname in ('feud_guilds_name_lower_idx', 'feud_players_guild_name_idx', 'feud_parties_guild_name_idx')) = 3
+union all
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

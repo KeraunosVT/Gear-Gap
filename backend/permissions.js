@@ -22,7 +22,7 @@ const supabase = SUPABASE_URL && SUPABASE_SERVICE_KEY
 const ALL_PERMISSIONS = [
   { key: 'match', label: 'War Records', hint: 'Upload, edit and delete matches' },
   { key: 'parties', label: 'Parties', hint: 'Roster builder and member roles' },
-  { key: 'attendance', label: 'Attendance', hint: 'Voice snapshots, event logs, signups and scouting posts' },
+  { key: 'attendance', label: 'Attendance', hint: 'Voice snapshots, event logs, signups, scouting posts and the guilds on Feuds' },
   { key: 'gear', label: 'Gear Levels', hint: 'Guild-wide gear level table' },
   { key: 'names', label: 'Merge Names', hint: 'Reconcile in-game names to players' },
   { key: 'schedule', label: 'Event Schedule', hint: 'Recurring event schedule' },
@@ -83,6 +83,11 @@ const ROUTE_PERMISSIONS = [
   // set on the signup — so it goes with signups rather than a new key that
   // would start out granted to nobody.
   { prefix: '/scouting', permission: 'attendance' },
+  // Which guilds are on the Feuds page. The same officers set a night's
+  // opponent and post the scouting report built from that page, so it goes
+  // with them rather than a new key that would start out granted to nobody.
+  // Players, notes and parties on it are member routes (/api/feuds).
+  { prefix: '/feuds', permission: 'attendance' },
   // Not covered by '/attendance': the boundary rule requires an exact match or a
   // '/'-separated prefix, so a hyphen doesn't count. That strictness is what
   // stops '/events' swallowing '/event-schedule', and it needs its own rule here.

@@ -758,11 +758,11 @@ export default {
   'map.textPlaceholder': 'Digite e pressione Enter',
   'map.hint': 'Role para dar zoom · segure Espaço ou o botão do meio para mover · os marcadores são numerados por cor · Del exclui o desenho selecionado · Ctrl+S salva',
   'signups.scoutNow': 'Postar relatório',
-  'signups.scoutTitle': 'Postar agora no Discord a escalação atual do adversário e seus destaques',
+  'signups.scoutTitle': 'Postar agora no Discord o que a página de Rivalidades tem sobre o adversário',
 
-  // Scouting report post (Feuds roster page and signups)
+  // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Relatório de reconhecimento',
-  'scout.explain': 'Quem eles escalaram nas últimas partidas, os jogadores que se destacam e o seu histórico contra eles.',
+  'scout.explain': 'As notas da guilda, cada jogador registrado com classe e notas, e os grupos de sempre, da página de Rivalidades.',
   'scout.notePlaceholder': 'ex.: Foquem os curandeiros primeiro',
   'scout.posted': 'Relatório de reconhecimento sobre {guild} postado.',
   'scout.postedTo': 'Relatório de reconhecimento sobre {guild} postado em #{channel}.',

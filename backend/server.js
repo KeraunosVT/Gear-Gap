@@ -24,7 +24,7 @@ const createLoa = require('./loa');
 const { fetchAll } = require('./pagedRead');
 const { aggregatePlayerRows } = require('./playerStats');
 const { className: getClassNameBackend } = require('./weaponClass');
-const { loadRoster } = require('./scouting');
+const { createFeuds, createFeudsRouter } = require('./feuds');
 const createEventSignups = require('./eventSignups');
 const createAuditLog = require('./auditLog');
 const guildConfig = require('./guildConfig');
@@ -695,54 +695,11 @@ app.get('/api/elite-timers', async (req, res) => {
   res.json({ timers, locations: eliteTimers.locations });
 });
 
-// ── FEUDS: the head-to-head record against every enemy guild ────────────────
-// Member-facing, like the War Record and the Map Record beside it — all three
-// are derived from the same scoreboards, which everyone in the guild can
-// already read in full.
-//
-// Aggregated in SQL (migrations/06_war_record.sql). Doing it here would mean paging every
-// player row of every match on each request; see the note in that migration.
-app.get('/api/guilds/feuds', async (req, res) => {
-  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  try {
-    const p_guild_names = Object.keys(guildAliases());
-    const [feuds, coverage] = await Promise.all([
-      supabase.rpc('get_guild_feuds', { p_guild_names }),
-      supabase.rpc('get_guild_feud_coverage', { p_guild_names }),
-    ]);
-    if (feuds.error) throw feuds.error;
-    if (coverage.error) throw coverage.error;
-
-    const { total_matches: total = 0, scored_matches: scored = 0 } = coverage.data?.[0] || {};
-    res.json({
-      feuds: feuds.data || [],
-      // Matches whose side couldn't be determined — no player of ours matched
-      // on either team. Reported rather than silently dropped: a number that
-      // climbs usually means an alias is missing from Guild Settings.
-      coverage: { total_matches: Number(total), scored_matches: Number(scored), excluded: Number(total) - Number(scored) },
-    });
-  } catch (err) {
-    console.error('Guild feuds error:', err.message);
-    res.status(500).json({ error: 'Failed to load the feud list.' });
-  }
-});
-
-// Who one enemy guild fields. Fetched on expand — the list is cheap, a roster
-// per guild is not.
-app.get('/api/guilds/feuds/:name', async (req, res) => {
-  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  try {
-    const enemy = decodeURIComponent(req.params.name);
-    // The read and the fold — per-player totals, per-match rates, the class
-    // mix, and who stands out against their own guild's median — are shared
-    // with the Discord scouting post (backend/scouting.js), so the page and the
-    // post can never disagree about who is marked.
-    res.json({ enemy_guild: enemy, ...(await loadRoster(supabase, enemy)) });
-  } catch (err) {
-    console.error('Guild feud roster error:', err.message);
-    res.status(500).json({ error: 'Failed to load that guild.' });
-  }
-});
+// ── FEUDS: the enemy guilds the guild keeps notes on ────────────────────────
+// Every member can add a listed guild's players, classes and notes, write its
+// shared notes and link its usual parties; only officers ('attendance', under
+// /api/admin/feuds) add, rename or remove a guild. See backend/feuds.js.
+app.use('/api/feuds', createFeudsRouter(supabase ? createFeuds(supabase) : null));
 
 // ── CROSS-GUILD PLAYER LOOKUP ───────────────────────────────────────────────
 // "Where else has this name played?" — a name under three guilds in a year is a

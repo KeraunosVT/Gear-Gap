@@ -2,10 +2,12 @@
 // Registered onto the one admin router by ../admin.js; access is gated by
 // route prefix in ../permissions.js, not by which file a route lives in.
 //
-// These are the buttons: one on the Feuds roster page, one on a signup card.
-// Both go through postScouting(). Nothing posts a report automatically.
+// These are the buttons: Post to Discord on the Feuds page, and Post scouting
+// on a signup card. Both go through postScouting(). Nothing posts a report
+// automatically.
 const guildConfig = require('../guildConfig');
 const { postScouting } = require('../scouting');
+const { NEEDS_MIGRATION, isMissingTable } = require('../feuds');
 
 module.exports = function registerScouting(router, ctx) {
   const { supabase, gateway, signups } = ctx;
@@ -21,11 +23,12 @@ module.exports = function registerScouting(router, ctx) {
     });
   });
 
-  // { guild, channel_id, note? } — or { signup_id, channel_id, note? }, which
-  // takes the guild from the signup's opponent and adds the event line.
+  // { guild_id, channel_id, note? } from the Feuds page, { guild, … } by name,
+  // or { signup_id, channel_id, note? }, which takes the guild from the
+  // signup's opponent and adds the event line.
   router.post('/scouting/post', async (req, res) => {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-    const { guild, channel_id, signup_id, note } = req.body || {};
+    const { guild, guild_id: guildId, channel_id, signup_id, note } = req.body || {};
     try {
       const channelId = channel_id || guildConfig.scoutingChannelId();
       if (!channelId) return res.status(400).json({ error: 'Pick a channel to post to.' });
@@ -36,13 +39,14 @@ module.exports = function registerScouting(router, ctx) {
         if (!signups) return res.status(503).json({ error: 'Database not configured.' });
         const row = await signups.get(signup_id);
         enemy = guild || row.opponent_guild;
-        if (!enemy) return res.status(400).json({ error: 'Set an opponent on this signup first.' });
+        if (!guildId && !enemy) return res.status(400).json({ error: 'Set an opponent on this signup first.' });
         event = { title: row.title, startsAt: row.starts_at };
       }
 
-      const result = await postScouting(supabase, { enemy, channelId, event, note });
+      const result = await postScouting(supabase, { guildId, enemy, channelId, event, note });
       res.json({ ok: true, enemy: result.enemy });
     } catch (err) {
+      if (isMissingTable(err)) return res.status(503).json({ error: NEEDS_MIGRATION });
       const discordMsg = err.response?.data?.message;
       res.status(err.status || (discordMsg ? 502 : 500)).json({
         error: discordMsg ? `Discord refused the post: ${discordMsg}` : err.message || 'Failed to post.',
