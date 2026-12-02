@@ -88,6 +88,11 @@ const ROUTE_PERMISSIONS = [
   // with them rather than a new key that would start out granted to nobody.
   // Players, notes and parties on it are member routes (/api/feuds).
   { prefix: '/feuds', permission: 'attendance' },
+  // Which logged nights need VODs, and reviewing what came in. The same
+  // officers take attendance, and who owes a VOD is read off it, so it goes
+  // with them rather than a new key that would start out granted to nobody.
+  // Sending your own VOD is a member route (/api/vods).
+  { prefix: '/vods', permission: 'attendance' },
   // Not covered by '/attendance': the boundary rule requires an exact match or a
   // '/'-separated prefix, so a hyphen doesn't count. That strictness is what
   // stops '/events' swallowing '/event-schedule', and it needs its own rule here.

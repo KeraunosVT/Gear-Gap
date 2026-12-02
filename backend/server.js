@@ -25,6 +25,7 @@ const { fetchAll } = require('./pagedRead');
 const { aggregatePlayerRows } = require('./playerStats');
 const { className: getClassNameBackend } = require('./weaponClass');
 const { createFeuds, createFeudsRouter } = require('./feuds');
+const { createVods, createVodsRouter } = require('./vods');
 const createEventSignups = require('./eventSignups');
 const createAuditLog = require('./auditLog');
 const guildConfig = require('./guildConfig');
@@ -700,6 +701,11 @@ app.get('/api/elite-timers', async (req, res) => {
 // shared notes and link its usual parties; only officers ('attendance', under
 // /api/admin/feuds) add, rename or remove a guild. See backend/feuds.js.
 app.use('/api/feuds', createFeudsRouter(supabase ? createFeuds(supabase) : null));
+
+// ── VODS: a member's own recordings of the nights that need them ───────────
+// Always the caller's own. Officers pick the nights and review them under
+// /api/admin/vods ('attendance'). See backend/vods.js.
+app.use('/api/vods', createVodsRouter(supabase ? createVods(supabase, { identities, loa }) : null));
 
 // Per-map win/loss record, for the War Record page.
 app.get('/api/maps/stats', async (req, res) => {

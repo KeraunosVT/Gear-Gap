@@ -39,6 +39,7 @@ const FEATURES = [
   require('./admin/feuds'),
   require('./admin/polls'),
   require('./admin/warMaps'),
+  require('./admin/vods'),
 ];
 
 module.exports = function createAdminRouter(supabase, gateway, lootCatalog, identities) {

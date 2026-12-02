@@ -394,6 +394,32 @@ select '26 · old feud functions are gone',
                              'get_player_search'))
 union all
 
+-- ── 27_vods ─────────────────────────────────────────────────────────────────
+-- Read and written by the VODs pages, /vod and the bot's VOD DMs.
+select '27 · vod_settings, vod_nights, vod_submissions tables',
+       (select count(*) from information_schema.tables
+        where table_schema = 'public'
+          and table_name in ('vod_settings', 'vod_nights', 'vod_submissions')) = 3
+union all
+-- What the officers' settings card reads and saves.
+select '27 · vod_settings carries the event types, deadline and DM settings',
+       (select count(*) from information_schema.columns
+            where table_schema = 'public' and table_name = 'vod_settings'
+              and column_name in ('categories', 'due_hours', 'remind_hours', 'dm_after')) = 4
+union all
+-- The sweep claims each DM through these; without them it can't tell a night
+-- it has already DMed from one it hasn't.
+select '27 · vod_nights carries the switch, deadline and DM claims',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'vod_nights'
+          and column_name in ('required', 'due_at', 'dm_sent_at', 'reminder_sent_at')) = 4
+union all
+select '27 · vod_submissions carries the link and how it came in',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'vod_submissions'
+          and column_name in ('event_id', 'discord_id', 'url', 'via', 'submitted_at', 'updated_at')) = 6
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running
