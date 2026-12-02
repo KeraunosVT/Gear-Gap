@@ -19,6 +19,11 @@
 // submit(), so the rules can't drift apart between them. Each row remembers
 // which way it came in, for the officers' review.
 //
+// ── NO AUTOMATIC DMS ────────────────────────────────────────────────────────
+// The bot DMs about a night only when an officer presses DM the missing (or
+// Remind on one member) on its review. There was an after-the-night DM and a
+// reminder before the deadline; they were taken out (migration 28).
+//
 // Nothing is uploaded. The video stays wherever the member put it and this
 // keeps the link — http(s) only, so a link can never run script on the page
 // that shows it.
@@ -61,16 +66,10 @@ const DAY = 24 * HOUR;
 
 // How far back the pages look, and how old a night can be and still take a VOD.
 const WINDOW_DAYS = 30;
-// The first DM waits this long after attendance is taken, so an officer can
-// switch a night off before anyone is pinged about it.
-const DM_GRACE_MS = 30 * 60 * 1000;
-// Nights the sweep looks at. A deadline is at most 14 days out (due_hours caps
-// at 336), so nothing older can still be owed a DM.
-const SWEEP_DAYS = 15;
 const MAX_URL = 500;
 const MAX_EXTEND_HOURS = 168;
 
-const DEFAULTS = Object.freeze({ categories: [], due_hours: 48, remind_hours: 6, dm_after: true });
+const DEFAULTS = Object.freeze({ categories: [], due_hours: 48 });
 const VIA = new Set(['site', 'dm', 'command']);
 const STATUS_ORDER = { missing: 0, owed: 1, late: 2, sent: 3, excused: 4 };
 
@@ -139,8 +138,6 @@ function cleanSettings(row) {
   return {
     categories: Array.isArray(r.categories) ? r.categories.filter((k) => CATEGORY_KEYS.has(k)) : [...DEFAULTS.categories],
     due_hours: int(r.due_hours, DEFAULTS.due_hours),
-    remind_hours: int(r.remind_hours, DEFAULTS.remind_hours),
-    dm_after: typeof r.dm_after === 'boolean' ? r.dm_after : DEFAULTS.dm_after,
     updated_by_name: r.updated_by_name || null,
     updated_at: r.updated_at || null,
   };
@@ -154,7 +151,7 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
 
   async function getSettings() {
     return cleanSettings(must(await supabase.from('vod_settings')
-      .select('categories, due_hours, remind_hours, dm_after, updated_by_name, updated_at')
+      .select('categories, due_hours, updated_by_name, updated_at')
       .eq('id', 1).maybeSingle()));
   }
 
@@ -172,23 +169,12 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
       if (!Number.isInteger(n) || n < 1 || n > 336) throw httpError(400, 'The deadline has to be between 1 hour and 14 days after the night.');
       next.due_hours = n;
     }
-    if (b.remind_hours !== undefined) {
-      const n = Number(b.remind_hours);
-      if (!Number.isInteger(n) || n < 0 || n > 168) throw httpError(400, 'The reminder has to be between 0 and 168 hours before the deadline.');
-      next.remind_hours = n;
-    }
-    if (b.dm_after !== undefined) next.dm_after = Boolean(b.dm_after);
-    if (next.remind_hours >= next.due_hours) {
-      throw httpError(400, 'The reminder has to come before the deadline: make it fewer hours than the deadline.');
-    }
 
     const actor = who(user);
     const row = {
       id: 1,
       categories: next.categories,
       due_hours: next.due_hours,
-      remind_hours: next.remind_hours,
-      dm_after: next.dm_after,
       updated_by: actor.id,
       updated_by_name: actor.name,
       updated_at: new Date(now()).toISOString(),
@@ -201,11 +187,10 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
   // Logged nights with what VODs need to know about each: its type, whether
   // VODs are required and why, and its deadline. Either the nights since a
   // date, or the given ids.
-  async function loadNights({ since = null, ids = null, createdSince = null } = {}) {
+  async function loadNights({ since = null, ids = null } = {}) {
     let q = supabase.from('events').select('id, title, event_date, event_schedule_id, created_at');
     if (ids) q = q.in('id', ids);
     if (since) q = q.gte('event_date', since);
-    if (createdSince) q = q.gte('created_at', createdSince);
     const events = must(await q.order('event_date', { ascending: false })) || [];
     if (!events.length) return { settings: await getSettings(), nights: [] };
 
@@ -239,8 +224,6 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
         required: override ?? ruleRequired,
         due_at: new Date(due).toISOString(),
         deadline_moved: Boolean(n?.due_at),
-        dm_sent_at: n?.dm_sent_at || null,
-        reminder_sent_at: n?.reminder_sent_at || null,
       };
     });
     return { settings, nights };
@@ -461,8 +444,8 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
       return (await loadNight(eventId)).night;
     },
 
-    // Officers: push this night's deadline back. The reminder is re-armed so it
-    // goes out again before the new deadline.
+    // Officers: push this night's deadline back, from where it was or from now
+    // if it has already passed.
     async extendDeadline(eventId, hours, user) {
       const h = Number(hours);
       if (!Number.isInteger(h) || h < 1 || h > MAX_EXTEND_HOURS) throw httpError(400, `Extend by 1 to ${MAX_EXTEND_HOURS} hours.`);
@@ -471,53 +454,9 @@ function createVods(supabase, { identities = null, loa = null, now = () => Date.
       const actor = who(user);
       await patchNight(eventId, {
         due_at: new Date(from + h * HOUR).toISOString(),
-        reminder_sent_at: null,
         updated_by: actor.id, updated_by_name: actor.name, updated_at: new Date(now()).toISOString(),
       });
       return (await loadNight(eventId)).night;
-    },
-
-    // What the sweep should DM now. 'after' is the DM once attendance is
-    // taken; 'reminder' the one before the deadline. When the night is already
-    // inside the reminder window by the time the first DM goes, that one DM
-    // counts as both, so nobody gets two in a row. Nights past their deadline
-    // get nothing automatic — officers can still press DM the missing.
-    async pendingDms() {
-      let loaded;
-      try {
-        loaded = await loadNights({ createdSince: new Date(now() - SWEEP_DAYS * DAY).toISOString() });
-      } catch (err) {
-        if (isMissingTable(err)) return [];
-        throw err;
-      }
-      const { settings, nights } = loaded;
-      const at = now();
-      const out = [];
-      nights.forEach((n) => {
-        const due = Date.parse(n.due_at);
-        if (!n.required || at >= due) return;
-        const pastGrace = at >= Date.parse(n.created_at) + DM_GRACE_MS;
-        if (!pastGrace) return;
-        const inRemind = settings.remind_hours > 0 && !n.reminder_sent_at && at >= due - settings.remind_hours * HOUR;
-        if (settings.dm_after && !n.dm_sent_at) out.push({ night: n, kind: 'after', alsoReminder: inRemind });
-        else if (inRemind) out.push({ night: n, kind: 'reminder', alsoReminder: false });
-      });
-      return out;
-    },
-
-    // Claim a DM so it goes out once however many sweeps race for it: the
-    // UPDATE only matches while the column is still empty. True if this caller
-    // won it.
-    async claimDm(eventId, kind, { alsoReminder = false } = {}) {
-      const col = kind === 'after' ? 'dm_sent_at' : 'reminder_sent_at';
-      const stamp = new Date(now()).toISOString();
-      const { error: insErr } = await supabase.from('vod_nights').insert({ event_id: eventId });
-      if (insErr && !isUniqueViolation(insErr)) throw insErr;
-      const fields = { [col]: stamp };
-      if (alsoReminder) fields.reminder_sent_at = stamp;
-      const won = must(await supabase.from('vod_nights').update(fields)
-        .eq('event_id', eventId).is(col, null).select('event_id'));
-      return Boolean(won && won.length);
     },
 
     // /vod's event list: nights this member still owes a VOD for, soonest
@@ -585,5 +524,4 @@ module.exports = {
   CATEGORY_KEYS,
   NEEDS_MIGRATION,
   WINDOW_DAYS,
-  DM_GRACE_MS,
 };

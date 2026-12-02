@@ -395,29 +395,37 @@ select '26 · old feud functions are gone',
 union all
 
 -- ── 27_vods ─────────────────────────────────────────────────────────────────
--- Read and written by the VODs pages, /vod and the bot's VOD DMs.
+-- Read and written by the VODs pages, /vod and the officers' VOD DMs.
 select '27 · vod_settings, vod_nights, vod_submissions tables',
        (select count(*) from information_schema.tables
         where table_schema = 'public'
           and table_name in ('vod_settings', 'vod_nights', 'vod_submissions')) = 3
 union all
 -- What the officers' settings card reads and saves.
-select '27 · vod_settings carries the event types, deadline and DM settings',
+select '27 · vod_settings carries the event types and deadline',
        (select count(*) from information_schema.columns
             where table_schema = 'public' and table_name = 'vod_settings'
-              and column_name in ('categories', 'due_hours', 'remind_hours', 'dm_after')) = 4
+              and column_name in ('categories', 'due_hours')) = 2
 union all
--- The sweep claims each DM through these; without them it can't tell a night
--- it has already DMed from one it hasn't.
-select '27 · vod_nights carries the switch, deadline and DM claims',
+-- A night's own switch and moved deadline.
+select '27 · vod_nights carries the switch and deadline',
        (select count(*) from information_schema.columns
         where table_schema = 'public' and table_name = 'vod_nights'
-          and column_name in ('required', 'due_at', 'dm_sent_at', 'reminder_sent_at')) = 4
+          and column_name in ('required', 'due_at')) = 2
 union all
 select '27 · vod_submissions carries the link and how it came in',
        (select count(*) from information_schema.columns
         where table_schema = 'public' and table_name = 'vod_submissions'
           and column_name in ('event_id', 'discord_id', 'url', 'via', 'submitted_at', 'updated_at')) = 6
+union all
+
+-- ── 28_vod_no_auto_dms ──────────────────────────────────────────────────────
+-- The automatic VOD DMs are gone, and so are the columns they used.
+select '28 · automatic VOD DM columns are gone',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public'
+          and ((table_name = 'vod_settings' and column_name in ('dm_after', 'remind_hours'))
+            or (table_name = 'vod_nights' and column_name in ('dm_sent_at', 'reminder_sent_at')))) = 0
 union all
 
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────

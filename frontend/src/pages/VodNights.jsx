@@ -24,7 +24,6 @@ import { fmtDatetime, fmtGuildDay } from '../timeUtils';
 
 const SELECT = 'bg-hall border border-line rounded-lg px-3 py-2 text-sm text-bone focus:outline-none focus:border-brass';
 const DUE_CHOICES = [12, 24, 48, 72, 96, 168];
-const REMIND_CHOICES = [0, 1, 3, 6, 12, 24];
 
 export function Toggle({ on, label, onChange, disabled }) {
   return (
@@ -46,7 +45,7 @@ function Settings({ settings, onSaved }) {
   useEffect(() => { setDraft(settings); }, [settings]);
 
   const dirty = JSON.stringify([...draft.categories].sort()) !== JSON.stringify([...settings.categories].sort())
-    || draft.due_hours !== settings.due_hours || draft.remind_hours !== settings.remind_hours || draft.dm_after !== settings.dm_after;
+    || draft.due_hours !== settings.due_hours;
   const toggleCat = (key) => setDraft((d) => ({
     ...d, categories: d.categories.includes(key) ? d.categories.filter((k) => k !== key) : [...d.categories, key],
   }));
@@ -56,7 +55,7 @@ function Settings({ settings, onSaved }) {
     setError('');
     try {
       const { data } = await axios.put('/api/admin/vods/settings', {
-        categories: draft.categories, due_hours: draft.due_hours, remind_hours: draft.remind_hours, dm_after: draft.dm_after,
+        categories: draft.categories, due_hours: draft.due_hours,
       });
       onSaved(data.settings);
     } catch (err) {
@@ -92,18 +91,6 @@ function Settings({ settings, onSaved }) {
           <select className={SELECT} value={draft.due_hours} onChange={(e) => setDraft({ ...draft, due_hours: Number(e.target.value) })}>
             {[...new Set([...DUE_CHOICES, settings.due_hours])].sort((a, b) => a - b).map((h) => <option key={h} value={h}>{hours(h)}</option>)}
           </select>
-        </label>
-        <label>
-          <span className="eyebrow text-[10px] text-ash/75 block mb-1.5">{t('vod.reminder')}</span>
-          <select className={SELECT} value={draft.remind_hours} onChange={(e) => setDraft({ ...draft, remind_hours: Number(e.target.value) })}>
-            {[...new Set([...REMIND_CHOICES, settings.remind_hours])].sort((a, b) => a - b).map((h) => (
-              <option key={h} value={h}>{h === 0 ? t('vod.noReminder') : t('vod.hoursBefore', { n: h })}</option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-3 pb-1.5 text-sm text-bone">
-          <Toggle on={draft.dm_after} label={t('vod.dmAfter')} onChange={(v) => setDraft({ ...draft, dm_after: v })} />
-          {t('vod.dmAfter')}
         </label>
         <Button size="sm" onClick={save} disabled={saving || !dirty} className="ml-auto">
           {saving && <Loader2 className="w-4 h-4 animate-spin" />} {t('vod.saveSettings')}

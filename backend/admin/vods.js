@@ -15,7 +15,7 @@ module.exports = function registerVods(router, ctx) {
     res.json({ ...(await vods.listNights()), category_keys: [...CATEGORY_KEYS] });
   }));
 
-  // { categories?, due_hours?, remind_hours?, dm_after? }
+  // { categories?, due_hours? }
   router.put('/vods/settings', route("Couldn't save the VOD settings.", async (req, res) => {
     res.json({ settings: await vods.saveSettings(req.body, req.user) });
   }));
@@ -37,10 +37,11 @@ module.exports = function registerVods(router, ctx) {
 
   // { discord_id? } — one member, or everyone who still owes one. Answers with
   // how many are being DMed; the DMs themselves go out after the response.
+  // The only way the bot DMs about VODs: nothing is sent automatically.
   router.post('/vods/nights/:id/remind', route("Couldn't send the reminders.", async (req, res) => {
     if (!gateway?.sendVodDms) return res.status(503).json({ error: "The Discord bot isn't connected right now." });
     const onlyIds = req.body?.discord_id ? [String(req.body.discord_id)] : null;
-    const { count } = await gateway.sendVodDms(req.params.id, { kind: 'manual', onlyIds });
+    const { count } = await gateway.sendVodDms(req.params.id, { onlyIds });
     res.json({ count });
   }));
 };

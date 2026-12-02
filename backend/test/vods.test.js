@@ -6,7 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const {
-  createVods, createVodsRouter, categoryOf, cleanUrl, hostLabel, CATEGORY_PATTERNS, DM_GRACE_MS,
+  createVods, createVodsRouter, categoryOf, cleanUrl, hostLabel, CATEGORY_PATTERNS,
 } = require('../vods');
 const { permissionForPath } = require('../permissions');
 
@@ -24,7 +24,7 @@ const KEYS = {
 function fakeDb(seed = {}, { missing = [] } = {}) {
   const tables = {
     events: [], event_attendance: [], event_schedule: [],
-    vod_settings: [{ id: 1, categories: ['war'], due_hours: 48, remind_hours: 6, dm_after: true }],
+    vod_settings: [{ id: 1, categories: ['war'], due_hours: 48 }],
     vod_nights: [], vod_submissions: [],
     ...structuredClone(seed),
   };
@@ -277,78 +277,33 @@ describe('sending a VOD', () => {
 });
 
 describe('deadlines and settings', () => {
-  test('extending moves the deadline from where it was and re-arms the reminder', async () => {
-    const db = world();
-    const { vods } = make(db);
-    db.tables.vod_nights.push({ event_id: WAR, reminder_sent_at: '2026-12-01T16:00:00Z' });
+  test('extending moves the deadline from where it was', async () => {
+    const { vods } = make(world());
     const night = await vods.extendDeadline(WAR, 24, { id: 'o', username: 'Officer' });
     assert.equal(night.due_at, new Date(TAKEN + 72 * HOUR).toISOString());
     assert.equal(night.deadline_moved, true);
-    assert.equal(night.reminder_sent_at, null);
     await assert.rejects(vods.extendDeadline(WAR, 0, { id: 'o' }), (e) => e.status === 400);
   });
 
   test('settings are checked before they are saved', async () => {
-    const { vods } = make(world());
-    const saved = await vods.saveSettings({ categories: ['siege', 'war', 'nonsense', 'war'], due_hours: 24, remind_hours: 3 }, { id: 'o', username: 'Officer' });
+    const db = world();
+    const { vods } = make(db);
+    const saved = await vods.saveSettings({ categories: ['siege', 'war', 'nonsense', 'war'], due_hours: 24 }, { id: 'o', username: 'Officer' });
     assert.deepEqual(saved.categories, ['siege', 'war']);
     assert.equal(saved.due_hours, 24);
-    await assert.rejects(vods.saveSettings({ remind_hours: 24 }), /before the deadline/);
     await assert.rejects(vods.saveSettings({ due_hours: 0 }), (e) => e.status === 400);
     await assert.rejects(vods.saveSettings({ categories: 'war' }), (e) => e.status === 400);
+    // Only the two settings that are left reach the row (migration 28 drops the rest).
+    assert.deepEqual(Object.keys(db.tables.vod_settings[0]).sort(),
+      ['categories', 'due_hours', 'id', 'updated_at', 'updated_by', 'updated_by_name']);
   });
 });
 
-describe('when the bot DMs', () => {
-  test('nothing inside the grace period, then once after the night', async () => {
-    const db = world();
-    const { vods, clock } = make(db, { at: TAKEN + 10 * 60 * 1000 });
-    assert.deepEqual(await vods.pendingDms(), []);
-
-    clock.at = TAKEN + DM_GRACE_MS;
-    const due = await vods.pendingDms();
-    assert.deepEqual(due.map((d) => [d.night.id, d.kind, d.alsoReminder]), [[WAR, 'after', false]]);
-
-    assert.equal(await vods.claimDm(WAR, 'after'), true);
-    assert.equal(await vods.claimDm(WAR, 'after'), false, 'a second claim loses');
-    assert.deepEqual(await vods.pendingDms(), []);
-  });
-
-  test('the reminder comes inside its window, and never after the deadline', async () => {
-    const db = world();
-    db.tables.vod_nights.push({ event_id: WAR, dm_sent_at: new Date(TAKEN + HOUR).toISOString() });
-    const { vods, clock } = make(db, { at: TAKEN + 41 * HOUR });
-    assert.deepEqual(await vods.pendingDms(), []);
-
-    clock.at = TAKEN + 42 * HOUR;
-    assert.deepEqual((await vods.pendingDms()).map((d) => d.kind), ['reminder']);
-
-    clock.at = TAKEN + 48 * HOUR;
-    assert.deepEqual(await vods.pendingDms(), []);
-  });
-
-  test("a first DM already inside the reminder window counts as both", async () => {
-    const db = world({ vod_settings: [{ id: 1, categories: ['war'], due_hours: 4, remind_hours: 3, dm_after: true }] });
-    const { vods } = make(db, { at: TAKEN + 2 * HOUR });
-    const [pending] = await vods.pendingDms();
-    assert.deepEqual([pending.kind, pending.alsoReminder], ['after', true]);
-    await vods.claimDm(WAR, 'after', { alsoReminder: true });
-    assert.deepEqual(await vods.pendingDms(), []);
-  });
-
-  test('with the after-the-night DM off, only the reminder goes', async () => {
-    const db = world({ vod_settings: [{ id: 1, categories: ['war'], due_hours: 48, remind_hours: 6, dm_after: false }] });
-    const { vods, clock } = make(db, { at: TAKEN + 2 * HOUR });
-    assert.deepEqual(await vods.pendingDms(), []);
-    clock.at = TAKEN + 43 * HOUR;
-    assert.deepEqual((await vods.pendingDms()).map((d) => d.kind), ['reminder']);
-  });
-
-  test('before migration 27 the sweep finds nothing rather than failing every minute', async () => {
-    const db = world();
-    delete db.tables.vod_settings;
-    const { vods } = make(db);
-    assert.deepEqual(await vods.pendingDms(), []);
+describe('DMs', () => {
+  test('nothing is DMed on its own: there is no sweep to call', () => {
+    const { vods } = make(world());
+    assert.equal(vods.pendingDms, undefined);
+    assert.equal(vods.claimDm, undefined);
   });
 
   test('DMs go to who still owes one, or the one member asked for', async () => {
@@ -371,11 +326,12 @@ describe('access and the bot', () => {
     const night = { id: WAR, title: 'War *vs* Iron Vow', event_date: '2026-11-29', due_at: new Date(TAKEN + 48 * HOUR).toISOString() };
     const due = Math.floor((TAKEN + 48 * HOUR) / 1000);
 
-    const after = vodDm(night, 'after', TAKEN + HOUR);
-    assert.match(after, /War \\\*vs\\\* Iron Vow/);
-    assert.match(after, new RegExp(`<t:${due}:R>`));
-    assert.match(after, /Send VOD/);
-    assert.match(vodDm(night, 'manual', TAKEN + 49 * HOUR), /marked late/);
+    const before = vodDm(night, TAKEN + HOUR);
+    assert.match(before, /War \\\*vs\\\* Iron Vow/);
+    assert.match(before, new RegExp(`<t:${due}:R>`));
+    assert.match(before, /Send VOD/);
+    assert.doesNotMatch(before, /marked late/);
+    assert.match(vodDm(night, TAKEN + 49 * HOUR), /marked late/);
 
     const [row] = vodButtons(WAR).map((r) => r.toJSON());
     assert.equal(row.components[0].custom_id, `vd:send:${WAR}`);

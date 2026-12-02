@@ -1384,11 +1384,11 @@ async function notifyLateAttendance(request) {
 }
 
 // ── VODs: the DM, its Send VOD button, and /vod ───────────────────────────
-// A night that needs VODs DMs everyone it counted, once attendance has been
-// taken and again before the deadline (backend/vods.js decides when; the sweep
-// below sends). Each DM is about one night, so its Send VOD button already
-// knows which night the link is for. /vod does the same from any channel, with
-// the night picked from the ones this member owes. All three save through
+// Nothing is DMed automatically: an officer presses DM the missing (or Remind
+// on one member) on a night's review, and the bot DMs whoever still owes a VOD
+// for it. Each DM is about one night, so its Send VOD button already knows
+// which night the link is for. /vod does the same from any channel, with the
+// night picked from the ones this member owes. Both save through
 // vods.submit(), the same call the My VODs page makes.
 
 // The site's My VODs page, for a link button on the DM. Only when APP_URL is a
@@ -1405,16 +1405,13 @@ const unixOf = (iso) => Math.floor(Date.parse(iso) / 1000);
 const nightLabel = (dateStr) => new Date(`${dateStr}T12:00:00Z`)
   .toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 
-// The DM. `kind` is 'after' (the night has been logged), 'reminder' (the
-// deadline is close) or 'manual' (an officer pressed DM the missing).
-function vodDm(night, kind, now = Date.now()) {
+// The DM an officer sends with DM the missing or Remind.
+function vodDm(night, now = Date.now()) {
   const due = unixOf(night.due_at);
   const what = `**${escapeMd(night.title)}** on ${discordDate(night.event_date)}`;
-  const lead = kind === 'after'
-    ? `🎥 ${what} needs a VOD from everyone who was there, and you were counted. It's due <t:${due}:f> (<t:${due}:R>).`
-    : Date.parse(night.due_at) <= now
-      ? `⏰ We still need your VOD for ${what}. It was due <t:${due}:R>; send it anyway and it'll be marked late.`
-      : `⏰ We still need your VOD for ${what}. It's due <t:${due}:f> (<t:${due}:R>).`;
+  const lead = Date.parse(night.due_at) <= now
+    ? `⏰ We still need your VOD for ${what}. It was due <t:${due}:R>; send it anyway and it'll be marked late.`
+    : `⏰ We still need your VOD for ${what}. It's due <t:${due}:f> (<t:${due}:R>).`;
   return `${lead}\nPut your recording on YouTube (unlisted is fine), Medal or Twitch, then press **Send VOD** and paste the link. \`/vod\` works too.`;
 }
 
@@ -1521,24 +1518,21 @@ async function handleVodCommand(interaction) {
 }
 
 // Nights whose VOD DMs are being sent from this process, so a double-pressed
-// DM the missing, or one pressed mid-sweep, doesn't DM everyone twice.
+// DM the missing doesn't DM everyone twice.
 const vodDmsInFlight = new Set();
 
 // DMs everyone who still owes a VOD for a night (or just `onlyIds`). Returns
-// { count, done } like sendSignupReminder: the route answers with the count,
-// the sweep waits for `done`.
-async function sendVodDms(eventId, { kind = 'manual', onlyIds = null } = {}) {
+// { count, done } like sendSignupReminder: the route answers with the count
+// and doesn't wait for `done`.
+async function sendVodDms(eventId, { onlyIds = null } = {}) {
   if (!ready || !client || !vods) throw gatewayError(503, "The Discord bot isn't connected right now.");
   const key = String(eventId);
-  if (vodDmsInFlight.has(key)) {
-    if (kind === 'manual') throw gatewayError(409, 'VOD DMs for this night are already going out.');
-    return { count: 0, done: Promise.resolve() };
-  }
+  if (vodDmsInFlight.has(key)) throw gatewayError(409, 'VOD DMs for this night are already going out.');
   vodDmsInFlight.add(key);
   try {
     const { night, members } = await vods.owedBy(eventId, { onlyIds });
     if (!night.required) throw gatewayError(400, `${night.title} doesn't need VODs. Switch it on first.`);
-    const content = vodDm(night, kind);
+    const content = vodDm(night);
     const done = (async () => {
       for (const m of members) {
         try {
@@ -2894,20 +2888,6 @@ function startSignupSweep() {
       }
     } catch (err) {
       console.error('Questionnaire sweep error:', err.message);
-    }
-    // VOD DMs: after a night is logged, and before its deadline. Claimed
-    // first, so each goes out once however many sweeps or instances race.
-    try {
-      for (const { night, kind, alsoReminder } of vods ? await vods.pendingDms() : []) {
-        try {
-          if (!(await vods.claimDm(night.id, kind, { alsoReminder }))) continue;
-          await (await sendVodDms(night.id, { kind })).done;
-        } catch (err) {
-          console.error(`VOD DM error for ${night.id}:`, err.message);
-        }
-      }
-    } catch (err) {
-      console.error('VOD sweep error:', err.message);
     }
   }, SWEEP_INTERVAL_MS);
 }
