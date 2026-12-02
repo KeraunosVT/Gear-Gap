@@ -42,6 +42,9 @@ import MemberBuild from './pages/MemberBuild';
 import GearLevels from './pages/GearLevels';
 import AuditLog from './pages/AuditLog';
 import WarMap from './pages/WarMap';
+import MyVods from './pages/MyVods';
+import VodNights from './pages/VodNights';
+import VodReview from './pages/VodReview';
 
 function Layout() {
   const [collapsed, setCollapsed] = useState(getInitialSidebarCollapsed);
@@ -116,6 +119,7 @@ function Gate() {
               so EventAttendance can never be handed id="calendar". */}
           <Route path="/attendance/calendar" element={<EventCalendar />} />
           <Route path="/attendance/:id" element={<EventAttendance />} />
+          <Route path="/vods" element={<MyVods />} />
           <Route path="/classes" element={<Classes />} />
           <Route path="/gear" element={<GearLevel />} />
           <Route path="/transfer-cooldown" element={<TransferCooldown />} />
@@ -136,6 +140,8 @@ function Gate() {
           <Route path="/admin/loot/history" element={<LootHistory />} />
           <Route path="/admin/loot/fairness" element={<LootFairness />} />
           <Route path="/admin/attendance" element={<Attendance />} />
+          <Route path="/admin/vods" element={<VodNights />} />
+          <Route path="/admin/vods/:id" element={<VodReview />} />
           <Route path="/admin/polls" element={<Polls />} />
           <Route path="/admin/gear-levels" element={<GearLevels />} />
           <Route path="/admin/permissions" element={<Permissions />} />
