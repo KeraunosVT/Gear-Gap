@@ -16,6 +16,7 @@ const createLateAttendance = require('./lateAttendance');
 const createPolls = require('./polls');
 const createQuestionnaires = require('./questionnaires');
 const createMemberTimezones = require('./memberTimezones');
+const { createVods } = require('./vods');
 const { listMembers } = require('./discord');
 const guildConfig = require('./guildConfig');
 
@@ -213,6 +214,7 @@ let lateAttendance = null;
 let memberTimezones = null;
 let polls = null;
 let questionnaires = null;
+let vods = null;
 let sweepTimer = null;
 
 function start(supabase) {
@@ -230,6 +232,7 @@ function start(supabase) {
   memberTimezones = supabase ? createMemberTimezones(supabase) : null;
   polls = supabase ? createPolls(supabase) : null;
   questionnaires = supabase ? createQuestionnaires(supabase) : null;
+  vods = supabase ? createVods(supabase, { identities, loa }) : null;
 
   client = new Client({
     intents: [
@@ -373,6 +376,22 @@ async function registerCommands() {
     commands.push(lateCommand.toJSON());
   }
 
+  // Send the VOD for a night that needs one, from any channel. The event list
+  // is autocompleted with the nights this member owes one for, so there is
+  // nothing to guess; the reply is only ever shown to them.
+  if (vods) {
+    const vodCommand = new SlashCommandBuilder()
+      .setName('vod')
+      .setDescription('Send your VOD for a night that needs one.')
+      .addStringOption((opt) =>
+        opt.setName('link').setDescription('Link to your VOD (YouTube, Medal, Twitch…)').setRequired(true).setMaxLength(500)
+      )
+      .addStringOption((opt) =>
+        opt.setName('event').setDescription('Which night').setRequired(true).setAutocomplete(true)
+      );
+    commands.push(vodCommand.toJSON());
+  }
+
   // No supabase dependency — this just posts a message, so it's always available
   // once the bot itself is running (missing channel/role config is reported at
   // run time instead of skipping registration).
@@ -416,14 +435,16 @@ async function handleInteraction(interaction) {
     if (interaction.customId.startsWith('pl:')) return handlePollButton(interaction);
     if (interaction.customId.startsWith('qn:')) return handleQuestionnaireButton(interaction);
     if (interaction.customId.startsWith('rd:')) return handleRaidButton(interaction);
+    if (interaction.customId.startsWith('vd:')) return handleVodButton(interaction);
     return handleSignupButton(interaction);
   }
-  // Modals: the signup post's LOA reason box, a poll's write-in box, and a
-  // questionnaire's form.
+  // Modals: the signup post's LOA reason box, a poll's write-in box, a
+  // questionnaire's form, and the Send VOD box.
   if (interaction.isModalSubmit()) {
     if (interaction.customId.startsWith('sg:loaform:')) return handleSignupLoaForm(interaction);
     if (interaction.customId.startsWith('pl:wform:')) return handlePollWriteInForm(interaction);
     if (interaction.customId.startsWith('qn:form:')) return handleQuestionnaireForm(interaction);
+    if (interaction.customId.startsWith('vd:form:')) return handleVodForm(interaction);
     return;
   }
   if (interaction.isMessageContextMenuCommand()) {
@@ -437,6 +458,7 @@ async function handleInteraction(interaction) {
   if (interaction.commandName === 'attendance') return handleAttendance(interaction);
   if (interaction.commandName === 'attendance-late') return handleAttendanceLate(interaction);
   if (interaction.commandName === 'announce') return handleAnnounce(interaction);
+  if (interaction.commandName === 'vod') return handleVodCommand(interaction);
 }
 
 async function handleReport(interaction) {
@@ -1044,6 +1066,7 @@ async function handleLoaCancel(interaction) {
 async function handleAutocomplete(interaction) {
   if (interaction.commandName === 'attendance') return autocompleteAttendanceEvent(interaction);
   if (interaction.commandName === 'attendance-late') return autocompleteLateEvent(interaction);
+  if (interaction.commandName === 'vod') return autocompleteVodEvent(interaction);
   if (interaction.commandName !== 'loa') return interaction.respond([]).catch(() => {});
   if (interaction.options.getFocused(true).name === 'timezone') {
     return interaction.respond(timezoneChoices(interaction.options.getFocused())).catch(() => {});
@@ -1357,6 +1380,181 @@ async function notifyLateAttendance(request) {
     // Closed DMs are the common case and are not an error worth surfacing —
     // the decision is recorded either way, and the member sees it on the site.
     console.warn(`Late attendance DM to ${request.discord_id} failed:`, err.message);
+  }
+}
+
+// ── VODs: the DM, its Send VOD button, and /vod ───────────────────────────
+// A night that needs VODs DMs everyone it counted, once attendance has been
+// taken and again before the deadline (backend/vods.js decides when; the sweep
+// below sends). Each DM is about one night, so its Send VOD button already
+// knows which night the link is for. /vod does the same from any channel, with
+// the night picked from the ones this member owes. All three save through
+// vods.submit(), the same call the My VODs page makes.
+
+// The site's My VODs page, for a link button on the DM. Only when APP_URL is a
+// full address; the default '/' means the site runs on the same host as the
+// API and the bot has nowhere absolute to point.
+const vodsPageUrl = () => {
+  const base = String(process.env.APP_URL || '');
+  return /^https?:\/\//i.test(base) ? `${base.replace(/\/+$/, '')}/vods` : null;
+};
+
+const unixOf = (iso) => Math.floor(Date.parse(iso) / 1000);
+
+// "Sun, Nov 29" for a guild night.
+const nightLabel = (dateStr) => new Date(`${dateStr}T12:00:00Z`)
+  .toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+
+// The DM. `kind` is 'after' (the night has been logged), 'reminder' (the
+// deadline is close) or 'manual' (an officer pressed DM the missing).
+function vodDm(night, kind, now = Date.now()) {
+  const due = unixOf(night.due_at);
+  const what = `**${escapeMd(night.title)}** on ${discordDate(night.event_date)}`;
+  const lead = kind === 'after'
+    ? `🎥 ${what} needs a VOD from everyone who was there, and you were counted. It's due <t:${due}:f> (<t:${due}:R>).`
+    : Date.parse(night.due_at) <= now
+      ? `⏰ We still need your VOD for ${what}. It was due <t:${due}:R>; send it anyway and it'll be marked late.`
+      : `⏰ We still need your VOD for ${what}. It's due <t:${due}:f> (<t:${due}:R>).`;
+  return `${lead}\nPut your recording on YouTube (unlisted is fine), Medal or Twitch, then press **Send VOD** and paste the link. \`/vod\` works too.`;
+}
+
+function vodButtons(eventId) {
+  const row = new ActionRowBuilder().addComponents(new ButtonBuilder()
+    .setCustomId(`vd:send:${eventId}`).setLabel('Send VOD').setEmoji('🎥').setStyle(ButtonStyle.Primary));
+  const url = vodsPageUrl();
+  if (url) row.addComponents(new ButtonBuilder().setLabel('Open My VODs').setStyle(ButtonStyle.Link).setURL(url));
+  return [row];
+}
+
+function vodModal(eventId) {
+  const input = new TextInputBuilder()
+    .setCustomId('url')
+    .setLabel('Link to your VOD (YouTube, Medal, Twitch)')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(true)
+    .setMaxLength(500)
+    .setPlaceholder('https://youtu.be/…');
+  return new ModalBuilder()
+    .setCustomId(`vd:form:${eventId}`)
+    .setTitle('Send your VOD')
+    .addComponents(new ActionRowBuilder().addComponents(input));
+}
+
+// What the member is told once a link is saved. `again` is how to change it.
+function vodSavedReply(out, again) {
+  const what = `**${escapeMd(out.event_title)}** (${nightLabel(out.event_date)})`;
+  const late = out.status === 'late' ? ", marked late since it's past the deadline" : '';
+  return `✅ ${out.changed ? 'Link changed' : 'VOD saved'} for ${what}${late}. Officers can watch it now.\n-# ${again} to change it.`;
+}
+
+// A modal has to be the first response, so this can't defer or look anything
+// up: the night is checked when the form comes back.
+async function handleVodButton(interaction) {
+  const [, action, id] = interaction.customId.split(':');
+  if (action !== 'send' || !id) return;
+  if (!vods) return interaction.reply({ content: 'VODs are not available right now.', flags: MessageFlags.Ephemeral });
+  return interaction.showModal(vodModal(id));
+}
+
+async function handleVodForm(interaction) {
+  const id = interaction.customId.slice('vd:form:'.length);
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!vods) return interaction.editReply('VODs are not available right now.');
+  try {
+    const out = await vods.submit({
+      eventId: id,
+      discordId: interaction.user.id,
+      displayName: displayNameFor(interaction.user),
+      url: interaction.fields.getTextInputValue('url'),
+      via: 'dm',
+    });
+    return interaction.editReply(vodSavedReply(out, 'Press Send VOD again'));
+  } catch (err) {
+    if (!err.status) console.error('VOD form error:', err.message);
+    return interaction.editReply(err.status ? err.message : 'Something went wrong saving that VOD. Try again.');
+  }
+}
+
+// The nights this member owes a VOD for, soonest deadline first, then ones
+// they've sent (picking one of those changes the link).
+async function autocompleteVodEvent(interaction) {
+  if (!vods) return interaction.respond([]).catch(() => {});
+  try {
+    const focused = interaction.options.getFocused().toLowerCase();
+    const rows = await vods.choicesFor(interaction.user.id);
+    if (!rows.length) {
+      return interaction.respond([{ name: '— no nights need a VOD from you —', value: 'none' }]).catch(() => {});
+    }
+    const state = { owed: 'still needed', missing: 'past the deadline', sent: 'sent, pick to change the link', late: 'sent late, pick to change the link' };
+    const choices = rows
+      .map((r) => ({
+        name: `${r.title} · ${nightLabel(r.event_date)} · ${state[r.status] || r.status}`.slice(0, 100),
+        value: r.id,
+      }))
+      .filter((c) => c.name.toLowerCase().includes(focused))
+      .slice(0, 25);
+    await interaction.respond(choices).catch(() => {});
+  } catch (err) {
+    console.error('vod autocomplete error:', err.message);
+    await interaction.respond([]).catch(() => {});
+  }
+}
+
+async function handleVodCommand(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!vods) return interaction.editReply('VODs are not available right now.');
+  const eventId = interaction.options.getString('event');
+  if (!eventId || eventId === 'none') return interaction.editReply("You don't owe a VOD for any night right now.");
+  try {
+    const out = await vods.submit({
+      eventId,
+      discordId: interaction.user.id,
+      displayName: displayNameFor(interaction.user),
+      url: interaction.options.getString('link'),
+      via: 'command',
+    });
+    return interaction.editReply(vodSavedReply(out, 'Run /vod again'));
+  } catch (err) {
+    if (!err.status) console.error('/vod error:', err.message);
+    return interaction.editReply(err.status ? err.message : 'Something went wrong saving that VOD. Try again.');
+  }
+}
+
+// Nights whose VOD DMs are being sent from this process, so a double-pressed
+// DM the missing, or one pressed mid-sweep, doesn't DM everyone twice.
+const vodDmsInFlight = new Set();
+
+// DMs everyone who still owes a VOD for a night (or just `onlyIds`). Returns
+// { count, done } like sendSignupReminder: the route answers with the count,
+// the sweep waits for `done`.
+async function sendVodDms(eventId, { kind = 'manual', onlyIds = null } = {}) {
+  if (!ready || !client || !vods) throw gatewayError(503, "The Discord bot isn't connected right now.");
+  const key = String(eventId);
+  if (vodDmsInFlight.has(key)) {
+    if (kind === 'manual') throw gatewayError(409, 'VOD DMs for this night are already going out.');
+    return { count: 0, done: Promise.resolve() };
+  }
+  vodDmsInFlight.add(key);
+  try {
+    const { night, members } = await vods.owedBy(eventId, { onlyIds });
+    if (!night.required) throw gatewayError(400, `${night.title} doesn't need VODs. Switch it on first.`);
+    const content = vodDm(night, kind);
+    const done = (async () => {
+      for (const m of members) {
+        try {
+          const user = await client.users.fetch(m.discord_id);
+          await user.send({ content, components: vodButtons(night.id), allowedMentions: { parse: [] } });
+        } catch (err) {
+          // Closed DMs are the usual reason. The page still shows them as owing one.
+          console.warn(`VOD DM to ${m.discord_id} failed:`, err.message);
+        }
+        await new Promise((r) => setTimeout(r, DM_PACING_MS));
+      }
+    })().finally(() => vodDmsInFlight.delete(key));
+    return { count: members.length, done };
+  } catch (err) {
+    vodDmsInFlight.delete(key);
+    throw err;
   }
 }
 
@@ -2697,6 +2895,20 @@ function startSignupSweep() {
     } catch (err) {
       console.error('Questionnaire sweep error:', err.message);
     }
+    // VOD DMs: after a night is logged, and before its deadline. Claimed
+    // first, so each goes out once however many sweeps or instances race.
+    try {
+      for (const { night, kind, alsoReminder } of vods ? await vods.pendingDms() : []) {
+        try {
+          if (!(await vods.claimDm(night.id, kind, { alsoReminder }))) continue;
+          await (await sendVodDms(night.id, { kind })).done;
+        } catch (err) {
+          console.error(`VOD DM error for ${night.id}:`, err.message);
+        }
+      }
+    } catch (err) {
+      console.error('VOD sweep error:', err.message);
+    }
   }, SWEEP_INTERVAL_MS);
 }
 
@@ -2763,6 +2975,7 @@ module.exports = {
   notifyRaidRescheduled,
   sendSignupReminder,
   notifyLateAttendance,
+  sendVodDms,
   postPoll,
   refreshPoll,
   deletePollMessage,
@@ -2804,4 +3017,9 @@ module.exports.__test = {
   resolveTimezoneInput,
   timezoneChoices,
   loaAnnouncement,
+  // vods.test.js
+  vodDm,
+  vodButtons,
+  vodModal,
+  vodSavedReply,
 };

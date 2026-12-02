@@ -360,9 +360,27 @@ describe('when the bot DMs', () => {
   });
 });
 
-describe('access', () => {
+describe('access and the bot', () => {
   test("officers' routes need the attendance capability", () => {
     assert.equal(permissionForPath('/vods'), 'attendance');
     assert.equal(permissionForPath('/vods/nights/abc/remind'), 'attendance');
+  });
+
+  test('the DM names the night, its deadline and how to send', () => {
+    const { vodDm, vodButtons, vodModal, vodSavedReply } = require('../discordGateway').__test;
+    const night = { id: WAR, title: 'War *vs* Iron Vow', event_date: '2026-11-29', due_at: new Date(TAKEN + 48 * HOUR).toISOString() };
+    const due = Math.floor((TAKEN + 48 * HOUR) / 1000);
+
+    const after = vodDm(night, 'after', TAKEN + HOUR);
+    assert.match(after, /War \\\*vs\\\* Iron Vow/);
+    assert.match(after, new RegExp(`<t:${due}:R>`));
+    assert.match(after, /Send VOD/);
+    assert.match(vodDm(night, 'manual', TAKEN + 49 * HOUR), /marked late/);
+
+    const [row] = vodButtons(WAR).map((r) => r.toJSON());
+    assert.equal(row.components[0].custom_id, `vd:send:${WAR}`);
+    assert.equal(vodModal(WAR).toJSON().custom_id, `vd:form:${WAR}`);
+
+    assert.match(vodSavedReply({ event_title: 'War', event_date: '2026-11-29', changed: true, status: 'late' }, 'Run /vod again'), /Link changed.*marked late/);
   });
 });
