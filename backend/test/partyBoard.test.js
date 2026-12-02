@@ -107,6 +107,37 @@ describe('rosterForOccasion', () => {
   });
 });
 
+describe('occasionPick', () => {
+  const TUE = '2026-11-17';
+  const saved = [
+    { id: 'raid', event_date: TUE, event_schedule_id: 'raid' },
+    { id: 'boss', event_date: TUE, event_schedule_id: 'boss' },
+  ];
+
+  test("switching between two events with rosters opens the other one's own roster", () => {
+    // On Raid with its roster open, pick Boss: Boss's roster opens. It must
+    // not be read against the picker's old event, where loadsAsCopy would
+    // copy it into Raid as a new roster.
+    assert.deepEqual(pb.occasionPick(saved, { date: TUE, event: 'boss' }, 'raid'), { open: 'boss' });
+    assert.equal(pb.loadsAsCopy(saved[1], TUE, 'raid'), true, 'the old reading, for contrast');
+    assert.deepEqual(pb.occasionPick(saved, { date: TUE, event: 'raid' }, 'boss'), { open: 'raid' });
+  });
+
+  test('an event with no roster gets a blank board', () => {
+    assert.deepEqual(pb.occasionPick(saved, { date: TUE, event: 'siege' }, 'raid'), { blank: true });
+  });
+
+  test('the roster already open, or All events with nothing to open, only moves the picker', () => {
+    assert.deepEqual(pb.occasionPick(saved, { date: TUE, event: 'raid' }, 'raid'), { move: true });
+    assert.deepEqual(pb.occasionPick(saved, { date: TUE, event: '' }, 'raid'), { move: true });
+    assert.deepEqual(pb.occasionPick(saved, { date: '2026-11-24', event: '' }, null), { move: true });
+  });
+
+  test("a night's only roster opens from All events", () => {
+    assert.deepEqual(pb.occasionPick([saved[0]], { date: TUE, event: '' }, null), { open: 'raid' });
+  });
+});
+
 describe('loadsAsCopy', () => {
   const TUE = '2026-11-17';
   const raidTue = { id: 'r', event_date: TUE, event_schedule_id: 'raid' };

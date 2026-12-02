@@ -19,7 +19,7 @@ import {
 import { BUILD_CHIP_ON, KIND_BUILD } from '../buildColors';
 import ErrorBanner from '../components/ui/ErrorBanner';
 import {
-  ROLES, PARTY_SIZE, partyMakeup, poolView, boardSignature, rosterForOccasion, rosterOccasionKey, loadsAsCopy,
+  ROLES, PARTY_SIZE, partyMakeup, poolView, boardSignature, rosterForOccasion, rosterOccasionKey, loadsAsCopy, occasionPick,
   boardFromLayout, layoutSummary, fromDefaultName,
 } from '../partyBoard';
 
@@ -587,41 +587,45 @@ export default function Parties() {
   // built loses real work. Conflicts surface in the status strip instead — see
   // loaConflicts. That's also how a roster is reused on another night:
   // duplicate it, then move the date.
-  const openLinked = (date, event) => {
-    const linked = rosterForOccasion(saved, date, event);
-    if (!linked || linked.id === rosterId || !okToDiscard()) return false;
-    load(linked.id, { confirmed: true });
-    return true;
+  //
+  // Answering Cancel to "Discard unsaved changes?" leaves everything where it
+  // was, picker included: moving the picker under an unsaved board would make
+  // its next Save link that roster to the wrong night or event.
+  //
+  // Every pick bumps loadSeq, so a roster still loading for an earlier pick
+  // can't land on top of this one.
+  const loadSeq = useRef(0);
+  const pickOccasion = (date, event) => {
+    const pick = occasionPick(saved, { date, event }, rosterId);
+    if (pick.move) {
+      loadSeq.current += 1;
+      // Both setters land in the same React batch, so the fetch effect fires
+      // once with the new pair.
+      setLoaDate(date); setLoaEvent(event); setLoaDiff(null);
+      return;
+    }
+    if (!okToDiscard()) return;
+    if (pick.open) load(pick.open, { confirmed: true, asItself: true });
+    else openBlank(date, event);
   };
   // A fresh board for this night and event. LOA and signups are fetched here
   // rather than by the occasion effect, so anyone definitely out goes straight
   // to Absent for the event being opened, not the one being left.
   const openBlank = (date, event) => {
+    const seq = ++loadSeq.current;
     const key = `${date}|${event}`;
     loaFetchedFor.current = key;
     setLoaDate(date); setLoaEvent(event); setLoaDiff(null);
     Promise.all([fetchLoa(date, event), fetchSignups(date, event)]).then(([out, up]) => {
-      if (loaFetchedFor.current !== key) return; // the picker moved on meanwhile
+      if (seq !== loadSeq.current) return; // the picker moved on meanwhile
       setLoaById(out); setSignupById(up);
       resetBoard(out);
     });
   };
-  const changeLoaDate = (date) => {
-    if (openLinked(date, '')) return;
-    // Events are tied to one weekday, so a previously picked one may not exist
-    // on the new date. Both setters land in the same React batch, so the fetch
-    // effect fires once with the new pair rather than once with a stale event
-    // id and again with the cleared one.
-    setLoaDate(date); setLoaEvent(''); setLoaDiff(null);
-  };
-  const changeLoaEvent = (event) => {
-    const linked = rosterForOccasion(saved, loaDate, event);
-    if (linked ? openLinked(loaDate, event) : event && okToDiscard()) {
-      if (!linked) openBlank(loaDate, event);
-      return;
-    }
-    setLoaEvent(event); setLoaDiff(null);
-  };
+  // Events are tied to one weekday, so a previously picked one may not exist on
+  // the new date: a new night starts on All events.
+  const changeLoaDate = (date) => pickOccasion(date, '');
+  const changeLoaEvent = (event) => pickOccasion(loaDate, event);
 
   // Opening the page opens the roster linked to the night it starts on, once
   // both the members and the saved list are in. autoOpenRef is filled in after
@@ -1097,12 +1101,18 @@ export default function Parties() {
   // in as a new roster for that event (see loadsAsCopy) — the picker stays
   // where the officer put it, and Save creates a roster rather than overwriting
   // the one it came from.
-  const load = async (id, { confirmed = false } = {}) => {
+  //
+  // `asItself`: open it as its own roster whatever the picker shows. The picker
+  // opens a night's or event's linked roster this way, because at that moment
+  // the picker still shows the occasion being left.
+  const load = async (id, { confirmed = false, asItself = false } = {}) => {
     if (!id || (!confirmed && !okToDiscard())) return;
+    const seq = ++loadSeq.current;
     try {
       const res = await axios.get(`/api/admin/rosters/${id}`);
+      if (seq !== loadSeq.current) return; // something newer was picked meanwhile
       const r = res.data.roster;
-      const asCopy = loadsAsCopy(r, loaDate, loaEvent);
+      const asCopy = !asItself && loadsAsCopy(r, loaDate, loaEvent);
       // Re-check LOA against the occasion this roster was built for, not
       // whatever the picker happens to be showing. Rosters saved before the
       // occasion was recorded have none — leave the picker alone and skip the
@@ -1111,6 +1121,7 @@ export default function Parties() {
       const date = asCopy ? loaDate : r.event_date || null;
       const event = asCopy ? loaEvent : rosterOccasionKey(r);
       const loa = date ? await fetchLoa(date, event) : loaById;
+      if (seq !== loadSeq.current) return;
 
       // Assigned members who have filed since this was saved. Only this half of
       // the comparison lives here, because it names which party each one is in

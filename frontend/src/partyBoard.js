@@ -74,6 +74,23 @@ export function rosterForOccasion(saved, date, event) {
   return !event && night.length === 1 ? night[0] : null;
 }
 
+// What moving the night/event picker to `date` and `event` does, with roster
+// `openId` on the board:
+//   { open: id }   open the roster linked to it, AS ITSELF. It is the target's
+//                  own roster, so the copy rule below never applies to it —
+//                  asking loadsAsCopy() with the picker still on the event
+//                  being left is what used to copy one event's roster into the
+//                  other.
+//   { blank: true } a specific event with no roster yet: a fresh board for it
+//   { move: true }  just move the picker: the open roster is already the one,
+//                  or "All events" with nothing to open (see rosterForOccasion)
+export function occasionPick(saved, { date, event }, openId) {
+  const linked = rosterForOccasion(saved, date, event);
+  if (linked && String(linked.id) !== String(openId ?? '')) return { open: linked.id };
+  if (!linked && event) return { blank: true };
+  return { move: true };
+}
+
 // Does loading roster `r` copy it into the picked occasion rather than open it?
 // With a specific event picked, a roster saved for anything else — another
 // event, another night, no occasion at all — is brought in as a new, unsaved
