@@ -1903,7 +1903,8 @@ function reportNameFor(roster, ids, answeredAs) {
 // Polls page: up to five questions, each picked from a dropdown or typed. The
 // post lists the questions and how many have responded; "Fill in" opens a
 // Discord form, filled with the member's earlier answers so they can change
-// them. Who answered what is shown only to officers, privately, through the
+// them, unless the answers are final (lock_answers), when it opens once. Who
+// answered what is shown only to officers, privately, through the
 // "Responses" button.
 const fitLabel = (text, max = 45) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const questionHint = (q) => {
@@ -1922,7 +1923,12 @@ function questionnaireEmbed(questionnaire, respondents) {
   const status = open ? (closes ? ` · closes <t:${closes}:R>` : '') : ' · **Closed**';
   return {
     title: fitLabel(`📋 ${questionnaire.title}`, 256),
-    description: [questionnaire.intro, questions.join('\n\n'), `${respondents} responded${status}`].filter(Boolean).join('\n\n'),
+    description: [
+      questionnaire.intro,
+      questions.join('\n\n'),
+      questionnaire.lock_answers ? "🔒 **One answer each, and it's final**: you can't change it after you send it." : '',
+      `${respondents} responded${status}`,
+    ].filter(Boolean).join('\n\n'),
     color: open ? 0xc9973a : 0x6b7280,
     footer: { text: 'Answers are private — only officers can see who said what' },
   };
@@ -1969,6 +1975,10 @@ function questionnaireModal(questionnaire, previous = null) {
     .setTitle(fitLabel(questionnaire.title))
     .addLabelComponents(...labels);
 }
+
+// What a member is told once their form is saved.
+const questionnaireSavedReply = (questionnaire) => '📝 Thanks — your answers are saved. Only officers can see them.\n'
+  + (questionnaire.lock_answers ? '-# Answers to this one are final.' : '-# Click Fill in again to change them.');
 
 // The submitted form as questionnaires.respond takes it. A question left
 // blank may be missing from the submission altogether.
@@ -2080,6 +2090,7 @@ async function handleQuestionnaireButton(interaction) {
     try {
       const { questionnaire, answers } = await questionnaires.myResponse(id, interaction.user.id);
       if (!createPolls.isOpen(questionnaire)) return privately('This questionnaire is closed.');
+      if (questionnaire.lock_answers && answers) return privately(createQuestionnaires.ALREADY_ANSWERED);
       return interaction.showModal(questionnaireModal(questionnaire, answers));
     } catch (err) {
       if (!err.status) console.error('Questionnaire button error:', err.message);
@@ -2125,8 +2136,7 @@ async function handleQuestionnaireForm(interaction) {
       readQuestionnaireForm(questionnaire, interaction.fields));
     refreshQuestionnaire(id);
     if (removed) return interaction.editReply('You left everything blank, so your response was removed.');
-    return interaction.editReply('📝 Thanks — your answers are saved. Only officers can see them.\n'
-      + '-# Click Fill in again to change them.');
+    return interaction.editReply(questionnaireSavedReply(questionnaire));
   } catch (err) {
     if (!err.status) console.error('Questionnaire form error:', err.message);
     return interaction.editReply(err.status ? err.message : 'Something went wrong — try again.');
@@ -2971,6 +2981,7 @@ module.exports = {
 // any other way. Same motivation as gearIlvl exporting parseGearScreenshot for
 // its CLI script: a seam for a caller that can't take the normal route.
 module.exports.__test = {
+  questionnaireSavedReply,
   raidRoleChangeDm,
   raidRescheduledDm,
   raidEmbed,

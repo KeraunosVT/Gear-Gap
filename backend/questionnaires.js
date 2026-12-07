@@ -2,7 +2,8 @@
 //
 // A questionnaire is up to five questions, each either picked from a list
 // (one, or several) or typed. Members answer in a Discord form opened from the
-// bot's post, and can open it again to change their answers. Members never
+// bot's post, and can open it again to change their answers, unless the
+// officer made the answers final (lock_answers, migration 29). Members never
 // see each other's answers. Officers see who answered what through the post's
 // "Responses" button and, for those with the Polls permission, the website's
 // Responses page (responseSheet); the questionnaire list itself carries only
@@ -23,12 +24,15 @@ const MAX_ANSWER = 1000;
 
 const TYPES = ['choice', 'text'];
 
+// What a member is told when they try to answer a final-answers one again.
+const ALREADY_ANSWERED = "You've already answered this one, and its answers are final, so it can't be changed.";
+
 // A typed answer: kept on several lines, but no runs of blank ones.
 const cleanText = (v) => String(v ?? '').replace(/\r\n?/g, '\n').split('\n')
   .map((l) => l.replace(/[ \t]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_ANSWER);
 
 // A new questionnaire from the officer's form, checked.
-function cleanQuestionnaire({ title, intro, questions, closesInHours, channelId } = {}, now = Date.now()) {
+function cleanQuestionnaire({ title, intro, questions, closesInHours, channelId, lockAnswers } = {}, now = Date.now()) {
   const t = oneLine(title, MAX_TITLE);
   if (!t) throw httpError(400, 'Give the questionnaire a title.');
   const list = Array.isArray(questions) ? questions : [];
@@ -60,6 +64,7 @@ function cleanQuestionnaire({ title, intro, questions, closesInHours, channelId 
     questions: qs,
     closesAt: cleanClosesAt(closesInHours, now),
     channelId: cleanChannel(channelId),
+    lockAnswers: lockAnswers === true,
   };
 }
 
@@ -171,8 +176,13 @@ module.exports = function createQuestionnaires(supabase) {
         closes_at: clean.closesAt,
         channel_id: clean.channelId,
         created_by: createdBy,
+        // Only sent when asked for, so an ordinary questionnaire can still be
+        // made before migration 29 has run.
+        ...(clean.lockAnswers ? { lock_answers: true } : {}),
       };
       const { data, error } = await supabase.from('questionnaires').insert(row).select('*').single();
+      // 42703 = undefined column: lock_answers, before migration 29.
+      if (error?.code === '42703' && clean.lockAnswers) throw httpError(503, 'Final answers need migration 29 to be run first.');
       if (error || !data) throw fail('create', error);
       return data;
     },
@@ -202,10 +212,24 @@ module.exports = function createQuestionnaires(supabase) {
 
     // Saves a member's form, replacing their earlier one. A form left
     // entirely blank (only possible when nothing is required) takes it back.
+    //
+    // With final answers, nothing is replaced or taken back: the first form
+    // saved is the answer. A plain insert, so the table's primary key turns
+    // away a second one, even one sent at the same moment.
     async respond(id, discordId, displayName, raw) {
       const questionnaire = await load(id);
       if (!isOpen(questionnaire)) throw httpError(409, 'This questionnaire is closed.');
       const answers = cleanAnswers(questionnaire, raw);
+      if (questionnaire.lock_answers) {
+        if (isBlank(answers)) throw httpError(400, "Answer at least one question. Answers here are final once you send them.");
+        const { error } = await supabase.from('questionnaire_responses').insert({
+          questionnaire_id: id, discord_id: String(discordId), display_name: String(displayName || '').slice(0, 120), answers,
+        });
+        // 23505 = unique violation: they've answered already.
+        if (error?.code === '23505') throw httpError(409, ALREADY_ANSWERED);
+        if (error) throw fail('respond', error);
+        return { questionnaire, answers, removed: false };
+      }
       const { error: delErr } = await supabase.from('questionnaire_responses')
         .delete().eq('questionnaire_id', id).eq('discord_id', String(discordId));
       if (delErr) throw fail('respond', delErr);
@@ -253,6 +277,7 @@ module.exports.cleanAnswers = cleanAnswers;
 module.exports.summarize = summarize;
 module.exports.responseSheet = responseSheet;
 module.exports.isBlank = isBlank;
+module.exports.ALREADY_ANSWERED = ALREADY_ANSWERED;
 module.exports.LIMITS = {
   questions: MAX_QUESTIONS, title: MAX_TITLE, intro: MAX_INTRO, question: MAX_QUESTION,
   choices: MAX_CHOICES, choice: MAX_CHOICE, answer: MAX_ANSWER,

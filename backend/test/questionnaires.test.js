@@ -11,6 +11,7 @@ const createQuestionnaires = require('../questionnaires');
 const { cleanQuestionnaire, cleanAnswers, summarize } = createQuestionnaires;
 const {
   questionnaireEmbed, questionnaireComponents, questionnaireModal, readQuestionnaireForm, questionnaireReport,
+  questionnaireSavedReply,
 } = require('../discordGateway').__test;
 const { permissionForPath } = require('../permissions');
 
@@ -298,4 +299,86 @@ test("the questionnaire routes need the 'polls' capability", () => {
   assert.equal(permissionForPath('/polls/questionnaires'), 'polls');
   assert.equal(permissionForPath('/polls/questionnaires/abc/close'), 'polls');
   assert.equal(permissionForPath('/polls/questionnaires/abc/responses'), 'polls');
+});
+
+describe('final answers (migration 29)', () => {
+  // Just enough of supabase-js for respond() and create(): the questionnaire
+  // comes back from load, and every delete and insert is recorded.
+  function fakeDb({ questionnaire: q = null, insertError = null } = {}) {
+    const calls = [];
+    const db = {
+      from(table) {
+        const b = {
+          op: null,
+          row: null,
+          select: () => b,
+          eq: () => b,
+          maybeSingle: async () => ({ data: table === 'questionnaires' ? q : null, error: null }),
+          delete: () => { calls.push({ table, op: 'delete' }); b.op = 'delete'; return b; },
+          insert: (row) => { calls.push({ table, op: 'insert', row }); b.op = 'insert'; b.row = row; return b; },
+          single: async () => (insertError ? { data: null, error: insertError } : { data: { ...b.row }, error: null }),
+          then: (resolve) => Promise.resolve({ data: null, error: b.op === 'insert' ? insertError : null }).then(resolve),
+        };
+        return b;
+      },
+    };
+    return { db, calls };
+  }
+  const answer = [['0'], [], 'Late on Fri'];
+
+  test('the setting is off unless asked for in so many words', () => {
+    const base = { title: 'T', channelId: CHANNEL, questions: [role] };
+    assert.equal(cleanQuestionnaire(base).lockAnswers, false);
+    assert.equal(cleanQuestionnaire({ ...base, lockAnswers: 'yes' }).lockAnswers, false);
+    assert.equal(cleanQuestionnaire({ ...base, lockAnswers: true }).lockAnswers, true);
+  });
+
+  test('a final answer is saved once and never replaced', async () => {
+    const { db, calls } = fakeDb({ questionnaire: questionnaire({ lock_answers: true }) });
+    const result = await createQuestionnaires(db).respond('q', 'ana', 'Ana', answer);
+    assert.equal(result.removed, false);
+    assert.deepEqual(calls.map((c) => c.op), ['insert']); // nothing deleted first
+    assert.deepEqual(calls[0].row.answers, [[0], [], 'Late on Fri']);
+  });
+
+  test('a second final answer is turned away, even at the same moment', async () => {
+    const { db } = fakeDb({ questionnaire: questionnaire({ lock_answers: true }), insertError: { code: '23505', message: 'duplicate key' } });
+    await assert.rejects(createQuestionnaires(db).respond('q', 'ana', 'Ana', answer),
+      (err) => err.status === 409 && err.message === createQuestionnaires.ALREADY_ANSWERED);
+  });
+
+  test("a blank form can't take back a final answer", async () => {
+    const optional = questionnaire({ lock_answers: true, questions: [{ type: 'text', text: 'Notes?', required: false }] });
+    const { db, calls } = fakeDb({ questionnaire: optional });
+    await assert.rejects(createQuestionnaires(db).respond('q', 'ana', 'Ana', ['']), (err) => err.status === 400 && /final/.test(err.message));
+    assert.equal(calls.length, 0);
+  });
+
+  test('without it, answering again still replaces the earlier answer', async () => {
+    const { db, calls } = fakeDb({ questionnaire: questionnaire() });
+    await createQuestionnaires(db).respond('q', 'ana', 'Ana', answer);
+    assert.deepEqual(calls.map((c) => c.op), ['delete', 'insert']);
+  });
+
+  test('only a final-answers questionnaire sends the new column, and says if the migration is missing', async () => {
+    const input = { title: 'T', channelId: CHANNEL, questions: [role] };
+    const plain = fakeDb();
+    await createQuestionnaires(plain.db).create(input);
+    assert.equal('lock_answers' in plain.calls[0].row, false);
+
+    const locked = fakeDb();
+    await createQuestionnaires(locked.db).create({ ...input, lockAnswers: true });
+    assert.equal(locked.calls[0].row.lock_answers, true);
+
+    const old = fakeDb({ insertError: { code: '42703', message: 'column "lock_answers" does not exist' } });
+    await assert.rejects(createQuestionnaires(old.db).create({ ...input, lockAnswers: true }),
+      (err) => err.status === 503 && /migration 29/.test(err.message));
+  });
+
+  test('the post and the reply say the answers are final', () => {
+    assert.match(questionnaireEmbed(questionnaire({ lock_answers: true }), 0).description, /One answer each, and it's final/);
+    assert.doesNotMatch(questionnaireEmbed(questionnaire(), 0).description, /final/);
+    assert.match(questionnaireSavedReply(questionnaire({ lock_answers: true })), /Answers to this one are final\.$/);
+    assert.match(questionnaireSavedReply(questionnaire()), /Click Fill in again to change them\.$/);
+  });
 });
