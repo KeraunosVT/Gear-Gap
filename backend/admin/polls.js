@@ -86,8 +86,10 @@ module.exports = function registerPolls(router, ctx) {
     if (!questionnaires) return res.status(503).json({ error: 'Database not configured.' });
     let questionnaire;
     try {
-      const { title, intro, questions, closes_in_hours, channel_id } = req.body || {};
-      questionnaire = await questionnaires.create({ title, intro, questions, closesInHours: closes_in_hours, channelId: channel_id },
+      const { title, intro, questions, closes_in_hours, channel_id, lock_answers } = req.body || {};
+      questionnaire = await questionnaires.create({
+        title, intro, questions, closesInHours: closes_in_hours, channelId: channel_id, lockAnswers: lock_answers === true,
+      },
         req.user?.username || req.user?.id || null);
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.message });

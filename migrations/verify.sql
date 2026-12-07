@@ -428,6 +428,13 @@ select '28 · automatic VOD DM columns are gone',
             or (table_name = 'vod_nights' and column_name in ('dm_sent_at', 'reminder_sent_at')))) = 0
 union all
 
+-- ── 29_questionnaire_lock_answers ───────────────────────────────────────────
+-- Sent when an officer ticks "Answers are final"; missing, that post is refused.
+select '29 · questionnaires.lock_answers',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'questionnaires' and column_name = 'lock_answers') = 1
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

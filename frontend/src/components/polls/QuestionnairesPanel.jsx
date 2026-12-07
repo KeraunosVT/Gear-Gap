@@ -112,6 +112,7 @@ export default function QuestionnairesPanel({ viewing = null, onView }) {
   const [questions, setQuestions] = useState([blankQuestion()]);
   const [channelId, setChannelId] = useState('');
   const [closesIn, setClosesIn] = useState('72');
+  const [lockAnswers, setLockAnswers] = useState(false);
 
   const load = useCallback(() => axios.get('/api/admin/polls/questionnaires')
     .then((res) => {
@@ -144,9 +145,10 @@ export default function QuestionnairesPanel({ viewing = null, onView }) {
     try {
       await axios.post('/api/admin/polls/questionnaires', {
         title: title.trim(), intro, questions: cleaned, channel_id: channelId, closes_in_hours: closesIn || null,
+        lock_answers: lockAnswers,
       });
       flash('Questionnaire posted.');
-      setTitle(''); setIntro(''); setQuestions([blankQuestion()]);
+      setTitle(''); setIntro(''); setQuestions([blankQuestion()]); setLockAnswers(false);
       load();
     } catch (err) {
       flash(err.response?.data?.error || 'Could not post the questionnaire.', false);
@@ -186,7 +188,8 @@ export default function QuestionnairesPanel({ viewing = null, onView }) {
       <div className="flex items-start gap-3 mb-8">
         <p className="text-ash text-sm">
           Up to {limits.questions} questions, each picked from a list or typed. Members fill it in from a
-          {' '}<span className="text-bone">📝 Fill in</span> button and can change their answers until it closes.
+          {' '}<span className="text-bone">📝 Fill in</span> button and can change their answers until it closes,
+          unless you make the answers final.
           See who said what with a questionnaire's <span className="text-bone">Responses</span> button here, or
           {' '}<span className="text-bone">🔒 Responses</span> on its Discord post.
         </p>
@@ -224,6 +227,15 @@ export default function QuestionnairesPanel({ viewing = null, onView }) {
 
         <PostSettings channels={channels} channelId={channelId} onChannel={setChannelId} closesIn={closesIn} onClosesIn={setClosesIn} />
 
+        <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+          <input type="checkbox" checked={lockAnswers} onChange={(e) => setLockAnswers(e.target.checked)}
+            className="mt-0.5 accent-[rgb(var(--color-brass))]" />
+          <span>
+            <span className="text-bone">Answers are final</span>
+            <span className="block text-xs text-ash mt-0.5">One answer each: once a member sends theirs, they can't change it.</span>
+          </span>
+        </label>
+
         <div>
           <Button type="submit" size="sm" disabled={!canPost} icon={busy === 'post' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}>
             Post questionnaire
@@ -249,6 +261,7 @@ export default function QuestionnairesPanel({ viewing = null, onView }) {
                     )}
                     {q.open && q.closes_at && <> · closes {fmtDatetime(q.closes_at)}</>}
                     {channelName(q.channel_id) && <> · #{channelName(q.channel_id)}</>}
+                    {q.lock_answers && <> · <span className="text-bone">final answers</span></>}
                     {' '}· {q.respondents} responded
                   </div>
                 </div>
