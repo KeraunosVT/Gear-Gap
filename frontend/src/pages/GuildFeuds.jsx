@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Swords, Plus, Pencil, Trash2, Link2, X, Send, Loader2, Check } from 'lucide-react';
+import { Swords, Plus, Pencil, Trash2, Link2, X, Send, Loader2, Check, ArrowUp, ArrowDown } from 'lucide-react';
 import { useAuth } from '../auth';
 import { PageShell } from '../components/ui/PageShell';
 import Button from '../components/ui/Button';
@@ -11,6 +11,7 @@ import Modal from '../components/ui/Modal';
 import Toast from '../components/ui/Toast';
 import { useFlash } from '../components/ui/useFlash';
 import ScoutPostModal from '../components/ScoutPostModal';
+import { useSort, sortRows } from '../components/ui/Table';
 
 // ── FEUDS ───────────────────────────────────────────────────────────────────
 // The enemy guilds we keep notes on, written by the guild itself
@@ -230,6 +231,12 @@ function GuildPanel({ guild, classes, isOfficer, onChange, onRemoved, flash }) {
     return out;
   }, [guild.parties]);
 
+  // Name A–Z to start, the order the server sends. Sorting by class keeps
+  // names A–Z inside each class: the sort is stable and the list arrives
+  // name-sorted.
+  const { key: sortKey, dir: sortDir, sortBy } = useSort(['name', 'class'], 'name', 'asc');
+  const players = useMemo(() => sortRows(guild.players, sortKey, sortDir), [guild.players, sortKey, sortDir]);
+
   const stopLinking = () => { setLinking(false); setPicked([]); };
   const togglePick = (id) => setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
@@ -286,15 +293,15 @@ function GuildPanel({ guild, classes, isOfficer, onChange, onRemoved, flash }) {
               <thead>
                 <tr className="bg-panelup text-left">
                   {linking && <th scope="col" className="w-10 pl-4 py-2.5"><span className="sr-only">Select</span></th>}
-                  <th scope="col" className="px-4 py-2.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-ash w-[22%]">Name</th>
-                  <th scope="col" className="px-4 py-2.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-ash w-[18%]">Class</th>
+                  <SortTh label="Name" sortKey="name" activeKey={sortKey} dir={sortDir} onSort={sortBy} className="w-[22%]" />
+                  <SortTh label="Class" sortKey="class" activeKey={sortKey} dir={sortDir} onSort={sortBy} className="w-[18%]" />
                   <th scope="col" className="px-4 py-2.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-ash">Notes</th>
                   <th scope="col" className="px-4 py-2.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-ash w-[15%]">Added by</th>
                   <th scope="col" className="w-24 px-2 py-2.5"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
-                {guild.players.map((p) => (
+                {players.map((p) => (
                   <PlayerRow
                     key={p.id} guild={guild} player={p} classes={classes} parties={partiesOf[p.id] || []}
                     linking={linking} picked={picked.includes(p.id)} onPick={() => togglePick(p.id)}
@@ -716,6 +723,24 @@ function PlayerRow({ guild, player, classes, parties, linking, picked, onPick, o
         <IconButton label={`Remove ${player.name}`} onClick={onRemove} danger><Trash2 className="w-4 h-4" /></IconButton>
       </td>
     </tr>
+  );
+}
+
+// The shared SortableTh is styled for the app's other tables; this one keeps
+// the roster's own header look, and puts the click on a button so the
+// keyboard can reach it.
+function SortTh({ label, sortKey, activeKey, dir, onSort, className = '' }) {
+  const active = activeKey === sortKey;
+  return (
+    <th scope="col" aria-sort={active ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'} className={`px-4 py-2.5 ${className}`}>
+      <button
+        type="button" onClick={() => onSort(sortKey)}
+        className={`inline-flex items-center gap-1 text-[11px] font-semibold tracking-[0.12em] uppercase transition-colors hover:text-bone ${active ? 'text-bone' : 'text-ash'}`}
+      >
+        {label}
+        {active && (dir === 'desc' ? <ArrowDown className="w-3 h-3 text-brass" /> : <ArrowUp className="w-3 h-3 text-brass" />)}
+      </button>
+    </th>
   );
 }
 
