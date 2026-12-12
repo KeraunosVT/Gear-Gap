@@ -43,7 +43,8 @@ const initials = (name) => String(name || '')
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 // The player table's columns, in order. `choices` names the list in `options`
-// a dropdown column picks from; every column sorts.
+// a dropdown column picks from; every column sorts. Priority is a tick: only
+// ticked players go into the Discord post.
 const COLUMNS = [
   { key: 'name', label: 'Name', width: 'w-[16%]' },
   { key: 'class', label: 'Class', choices: 'classes', width: 'w-[12%]' },
@@ -51,6 +52,7 @@ const COLUMNS = [
   { key: 'meta_item', label: 'Meta Item', choices: 'meta_items', width: 'w-[14%]' },
   { key: 'party_type', label: 'Party Type', choices: 'party_types', width: 'w-[11%]' },
   { key: 'notes', label: 'Notes' },
+  { key: 'priority', label: 'Priority', width: 'w-[7%]' },
 ];
 const DROPDOWNS = COLUMNS.filter((c) => c.choices);
 const SORT_KEYS = COLUMNS.map((c) => c.key);
@@ -64,10 +66,12 @@ const toOptions = (data) => ({
 
 // A–Z or Z–A on one column, with blanks always at the bottom (most players
 // start with only a name, and a column full of blanks at the top hides the
-// ones that are filled in). Ties go by name.
+// ones that are filled in). Priority sorts ticked first, then unticked. Ties
+// go by name.
 function sortPlayers(rows, key, dir) {
   const sign = dir === 'desc' ? -1 : 1;
   return [...rows].sort((a, b) => {
+    if (key === 'priority') return ((Number(b.priority === true) - Number(a.priority === true)) * sign) || byName(a, b);
     const va = String(a[key] ?? '').trim();
     const vb = String(b[key] ?? '').trim();
     if (!va !== !vb) return va ? -1 : 1;
@@ -308,7 +312,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
         {isOfficer && (
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="none" className="px-3 py-1.5 text-sm" icon={<Send className="w-3.5 h-3.5" />}
-              onClick={() => setScouting(true)} title="Post this guild's notes, players and parties to a Discord channel">
+              onClick={() => setScouting(true)} title="Post this guild's notes, priority players and parties to a Discord channel">
               Post to Discord
             </Button>
             <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<Pencil className="w-3.5 h-3.5" />}
@@ -335,7 +339,9 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-3">
             <h3 className={EYEBROW}>Players</h3>
-            <span className="text-sm text-ash">{guild.players.length} logged</span>
+            <span className="text-sm text-ash">
+              {guild.players.length} logged · {guild.players.filter((p) => p.priority).length} priority
+            </span>
           </div>
           <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<ImageUp className="w-3.5 h-3.5" />}
             onClick={() => setImporting(true)} title="Read player names from a screenshot of their guild's member list">
@@ -351,7 +357,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
           </div>
         ) : (
           <div className="overflow-x-auto border border-line rounded-lg">
-            <table className="w-full min-w-[1040px] text-sm border-collapse">
+            <table className="w-full min-w-[1120px] text-sm border-collapse">
               <thead>
                 <tr className="bg-panelup text-left">
                   {linking && <th scope="col" className="w-10 pl-4 py-2.5"><span className="sr-only">Select</span></th>}
@@ -639,6 +645,7 @@ const BLANK_PLAYER = { name: '', class: '', swap_class: '', meta_item: '', party
 
 function AddPlayerForm({ guild, options, onChange }) {
   const [form, setForm] = useState(BLANK_PLAYER);
+  const [priority, setPriority] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const nameRef = useRef(null);
@@ -651,9 +658,10 @@ function AddPlayerForm({ guild, options, onChange }) {
     setSaving(true);
     setError('');
     try {
-      const res = await axios.post(`/api/feuds/${guild.id}/players`, form);
+      const res = await axios.post(`/api/feuds/${guild.id}/players`, { ...form, priority });
       onChange(res.data.guild);
       setForm(BLANK_PLAYER);
+      setPriority(false);
       // Straight on to the next one — players are usually logged a few at a time.
       nameRef.current?.focus();
     } catch (err) {
@@ -681,6 +689,11 @@ function AddPlayerForm({ guild, options, onChange }) {
         <input id="feud-p-notes" value={form.notes} onChange={(e) => set('notes')(e.target.value)} maxLength={500}
           placeholder="What to watch for" className={FIELD} />
       </div>
+      <label className="flex items-center gap-2 py-2.5 text-sm text-bone cursor-pointer select-none">
+        <input type="checkbox" checked={priority} onChange={(e) => setPriority(e.target.checked)}
+          className="w-[18px] h-[18px] accent-[rgb(var(--color-brass))] cursor-pointer" />
+        Priority
+      </label>
       <Button type="submit" size="none" className="px-4 py-2.5 text-sm" disabled={saving}
         icon={saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}>
         Add player
@@ -700,6 +713,35 @@ function ChoiceSelect({ id, value, onChange, choices = [], className = FIELD }) 
       <option value="">{choices.length ? '—' : 'No choices set yet'}</option>
       {all.map((c) => <option key={c} value={c}>{c}</option>)}
     </select>
+  );
+}
+
+// The Priority tick. Saves as soon as it's clicked, on its own, whether or
+// not the row is open for editing.
+function PriorityToggle({ guild, player, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const toggle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await axios.patch(`/api/feuds/${guild.id}/players/${player.id}`, { priority: !player.priority });
+      onChange(res.data.guild);
+    } catch (err) {
+      setError(errText(err, "Couldn't save that."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <input
+        type="checkbox" checked={player.priority === true} onChange={toggle} disabled={busy}
+        aria-label={`${player.name} is a priority player`} title="Priority players go into the Discord post"
+        className="w-[18px] h-[18px] mt-0.5 accent-[rgb(var(--color-brass))] cursor-pointer disabled:opacity-50"
+      />
+      {error && <p className="text-xs text-oxblood mt-1">{error}</p>}
+    </>
   );
 }
 
@@ -765,6 +807,9 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
             onKeyDown={onEnter} placeholder="What to watch for" className={compact} />
           {error && <p className="text-sm text-oxblood mt-2">{error}</p>}
         </td>
+        <td className={`${cell} text-center`}>
+          <PriorityToggle guild={guild} player={player} onChange={onChange} />
+        </td>
         <td className={`${cell} px-2 text-right whitespace-nowrap`}>
           <IconButton label={`Save ${player.name}`} onClick={save} disabled={saving}>
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
@@ -810,6 +855,9 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
           Added by {player.created_by_name || 'someone'}
           {changed && <> · edited by {player.updated_by_name}</>}
         </div>
+      </td>
+      <td className={`${cell} text-center`}>
+        <PriorityToggle guild={guild} player={player} onChange={onChange} />
       </td>
       <td className={`${cell} px-2 py-1.5 text-right whitespace-nowrap`}>
         <IconButton label={`Edit ${player.name}`} onClick={start}><Pencil className="w-4 h-4" /></IconButton>
