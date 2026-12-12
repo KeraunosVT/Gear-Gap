@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const {
   createFeuds, createFeudsRouter, tidyNames,
-  NEEDS_MIGRATION, NEEDS_MIGRATION_30, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, CLASS_NAMES,
+  NEEDS_MIGRATION, NEEDS_MIGRATION_30, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, MAX_SCAN_IMAGES, CLASS_NAMES,
 } = require('../feuds');
 const registerFeuds = require('../admin/feuds');
 const { permissionForPath } = require('../permissions');
@@ -385,7 +385,12 @@ describe('reading names off a screenshot', () => {
     const form = new FormData();
     files.forEach(([name, type]) => form.append('images', new Blob([Buffer.from('fake image')], { type }), name));
     const res = await fetch(`${base}/api/feuds/${guildId}/players/read`, { method: 'POST', body: form });
-    return { status: res.status, body: await res.json() };
+    // An upload refused by multer has no JSON body here: the app's error
+    // handler that words it lives in server.js.
+    const text = await res.text();
+    let body;
+    try { body = JSON.parse(text); } catch { body = { error: text }; }
+    return { status: res.status, body };
   }
 
   test('sends every image to the reader and answers with the names, tidied; saves nothing', async () => {
@@ -397,6 +402,19 @@ describe('reading names off a screenshot', () => {
     assert.equal(readerCalls.length, 1);
     assert.deepEqual(readerCalls[0].map((i) => i.mimeType), ['image/png', 'image/jpeg']);
     assert.equal(db.tables.feud_players.length, 0);
+  });
+
+  test(`takes up to ${MAX_SCAN_IMAGES} screenshots at once, and refuses more`, async () => {
+    const g = await addGuild();
+    readerReply = ['Alpha'];
+    const shot = (i) => [`s${i}.png`, 'image/png'];
+    const ok = await read(g.id, Array.from({ length: MAX_SCAN_IMAGES }, (_, i) => shot(i)));
+    assert.equal(MAX_SCAN_IMAGES, 7);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(readerCalls[0].length, MAX_SCAN_IMAGES);
+    const tooMany = await read(g.id, Array.from({ length: MAX_SCAN_IMAGES + 1 }, (_, i) => shot(i)));
+    assert.notEqual(tooMany.status, 200);
+    assert.equal(readerCalls.length, 1, 'the reader is not called for too many');
   });
 
   test('no file, or a file that is not an image, is refused without calling the reader', async () => {

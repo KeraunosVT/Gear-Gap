@@ -37,7 +37,7 @@ const MAX_PARTY = 20;
 // One member list screenshot holds a few dozen names; a few screenshots cover
 // a big guild. The cap only stops one request from writing hundreds of rows.
 const MAX_BULK_PLAYERS = 150;
-const MAX_SCAN_IMAGES = 6;
+const MAX_SCAN_IMAGES = 7;
 const MAX_SCAN_BYTES = 15 * 1024 * 1024;
 
 // The class list, from the one class vocabulary the site has. Stored in its

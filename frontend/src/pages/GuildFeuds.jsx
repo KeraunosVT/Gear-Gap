@@ -977,7 +977,7 @@ function RemovePlayerModal({ guild, player, parties, onClose, onRemoved }) {
 // names (backend/feuds.js) and nothing is saved until the member has checked
 // them. Names already on the guild start unticked. A class can be set here or
 // later. More screenshots can be read into the same list before adding.
-const MAX_SCAN_IMAGES = 6;
+const MAX_SCAN_IMAGES = 7;
 let rowSeq = 0;
 
 function ImportNamesModal({ guild, options, onClose, onAdded }) {
