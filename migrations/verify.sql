@@ -453,6 +453,13 @@ select '30 · feud_players.class is optional',
         where table_schema = 'public' and table_name = 'feud_players' and column_name = 'class'), false)
 union all
 
+-- ── 31_feud_player_priority ─────────────────────────────────────────────────
+-- Every Feuds player read names it, and the Discord post lists only ticked ones.
+select '31 · feud_players.priority',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players' and column_name = 'priority') = 1
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

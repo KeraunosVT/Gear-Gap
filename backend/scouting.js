@@ -1,7 +1,7 @@
 // backend/scouting.js — one enemy guild's scouting report, as a Discord post.
 //
 // What the guild has written about them on the Feuds page — the guild notes,
-// every player on file with their class and notes, and the parties they
+// the players ticked Priority with their class and notes, and the parties they
 // usually run — put in the channel before a fight, when people are actually
 // looking. Sent by hand: the Post to Discord button on the Feuds page, or Post
 // scouting on a signup whose opponent is set. There is no automatic post.
@@ -72,9 +72,9 @@ function playerDetail(p) {
  * The post itself. Pure — no I/O — so the wording is testable.
  *
  * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
- *   notes, players [{ id, name, class, swap_class, meta_item, party_type, notes }],
- *   parties [{ name, player_ids }]. Everything on a player but the name may be
- *   empty.
+ *   notes, players [{ id, name, class, swap_class, meta_item, party_type,
+ *   priority, notes }], parties [{ name, player_ids }]. Everything on a player
+ *   but the name may be empty. Only players with priority true are posted.
  * @param {{ title: string, startsAt: string|Date|null }} [event]  The signup
  *   this is for, when there is one.
  * @param {string} [note]  The officer's own line, posted as message text.
@@ -82,7 +82,10 @@ function playerDetail(p) {
  * @param {string} [pageUrl]  Absolute link to the guild on the Feuds page.
  */
 function buildScoutingPost({ guild, event = null, note = '', house = '', pageUrl = null }) {
-  const players = guild?.players || [];
+  // Only players ticked Priority on the Feuds page: the list, the class count
+  // and the party lines alike.
+  const everyone = guild?.players || [];
+  const players = everyone.filter((p) => p.priority === true);
   const parties = guild?.parties || [];
   const notes = String(guild?.notes || '').trim();
 
@@ -92,13 +95,14 @@ function buildScoutingPost({ guild, event = null, note = '', house = '', pageUrl
     desc.push(unix ? `**${md(event.title)}** · <t:${unix}:F> · <t:${unix}:R>` : `**${md(event.title)}**`);
   }
   if (notes) desc.push(notes);
-  if (!notes && !players.length) desc.push('Nothing on file for them yet — add what you know on the Feuds page.');
+  if (!notes && !everyone.length) desc.push('Nothing on file for them yet — add what you know on the Feuds page.');
+  else if (!players.length) desc.push('No priority players ticked yet — tick Priority on the Feuds page to list them here.');
 
   const fields = [];
   if (players.length) {
     fields.push({ name: 'Classes', value: classMixLine(players).slice(0, FIELD_MAX) });
     fields.push({
-      name: `Players (${players.length})`,
+      name: `Priority players (${players.length})`,
       value: fitLines(players.map((p) => {
         const detail = playerDetail(p);
         const line = detail ? `**${md(p.name)}** · ${detail}` : `**${md(p.name)}**`;

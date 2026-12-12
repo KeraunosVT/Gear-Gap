@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const {
   createFeuds, createFeudsRouter, tidyNames,
-  NEEDS_MIGRATION, NEEDS_MIGRATION_30, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, MAX_SCAN_IMAGES, CLASS_NAMES,
+  NEEDS_MIGRATION, NEEDS_MIGRATION_30, NEEDS_MIGRATION_COLUMNS, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, MAX_SCAN_IMAGES, CLASS_NAMES,
 } = require('../feuds');
 const registerFeuds = require('../admin/feuds');
 const { permissionForPath } = require('../permissions');
@@ -184,6 +184,30 @@ describe('players — any member', () => {
       assert.equal(r.status, 400, JSON.stringify(extra));
     }
     assert.equal(db.tables.feud_players.length, 1);
+  });
+
+  test('priority starts off, can be ticked when adding, and is toggled on its own', async () => {
+    const g = await addGuild();
+    await addPlayer(g.id, { name: 'One' });
+    const { body } = await addPlayer(g.id, { name: 'Two', priority: true, party_type: 'Kill Squad' });
+    assert.deepEqual(body.guild.players.map((p) => [p.name, p.priority]), [['One', false], ['Two', true]]);
+
+    const two = playerNamed(body.guild, 'Two');
+    const off = await call('PATCH', `/api/feuds/${g.id}/players/${two.id}`, { priority: false }, MEMBER_C);
+    assert.equal(off.status, 200);
+    const after = playerNamed(off.body.guild, 'Two');
+    assert.deepEqual([after.priority, after.party_type, after.updated_by_name], [false, 'Kill Squad', 'Member C']);
+    // Anything but a real true is off.
+    const one = playerNamed(body.guild, 'One');
+    const odd = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { priority: 'yes' });
+    assert.equal(playerNamed(odd.body.guild, 'One').priority, false);
+  });
+
+  test('players added in bulk are off priority unless sent ticked', async () => {
+    const g = await addGuild();
+    const res = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One', priority: true }, { name: 'Two' }] });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.guild.players.map((p) => p.priority), [true, false]);
   });
 
   test('an edit can clear a dropdown with a blank, and leaves the ones it did not send', async () => {
@@ -511,7 +535,7 @@ describe('before migration 30', () => {
     assert.equal(res.body.error, NEEDS_MIGRATION_30);
   });
 
-  test('a read naming the new columns says to run it', async () => {
+  test('a read naming a missing player column says which migration to run', async () => {
     // A database that answers every query as Postgres does for an unknown column.
     const fail = { data: null, error: { code: '42703', message: 'column feud_players.swap_class does not exist' } };
     const q = new Proxy({}, {
@@ -520,7 +544,7 @@ describe('before migration 30', () => {
     db = { from: () => q };
     const res = await call('GET', '/api/feuds');
     assert.equal(res.status, 503);
-    assert.equal(res.body.error, NEEDS_MIGRATION_30);
+    assert.equal(res.body.error, NEEDS_MIGRATION_COLUMNS);
   });
 });
 

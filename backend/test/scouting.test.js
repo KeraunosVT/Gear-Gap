@@ -49,7 +49,8 @@ const { createFakeDb } = require('./fakeFeudsDb');
 
 const inMinutes = (m) => new Date(Date.now() + m * 60_000).toISOString();
 
-const player = (id, name, cls, notes = '') => ({ id, name, class: cls, notes });
+// Ticked Priority unless a test says otherwise: only ticked players are posted.
+const player = (id, name, cls, notes = '', priority = true) => ({ id, name, class: cls, notes, priority });
 const GUILD = {
   id: 'g1',
   name: 'Iron Vow',
@@ -67,7 +68,7 @@ describe('buildScoutingPost', () => {
     const [embed] = buildScoutingPost({ guild: GUILD }).embeds;
     assert.equal(embed.title, '🔭 Scouting: Iron Vow');
     assert.equal(embed.description, 'Heavy on ranged.\nTheir caller pushes left early.');
-    assert.deepEqual(embed.fields.map((f) => f.name), ['Classes', 'Players (3)', 'Usual parties']);
+    assert.deepEqual(embed.fields.map((f) => f.name), ['Classes', 'Priority players (3)', 'Usual parties']);
     assert.equal(embed.fields[0].value, '2 Scout · 1 Templar');
     assert.deepEqual(embed.fields[1].value.split('\n'), [
       '**Alpha** · Scout — Main caller.',
@@ -101,6 +102,31 @@ describe('buildScoutingPost', () => {
       '**Bravo** · Bomb',
       '**Charlie** — Seen at Ridge.',
     ]);
+  });
+
+  test('only players ticked Priority are posted: the list, the class count and the parties', () => {
+    const guild = {
+      ...GUILD,
+      players: [
+        player('p1', 'Alpha', 'Scout'),
+        player('p2', 'Bravo', 'Templar', 'Healer.', false),
+        player('p3', 'Charlie', 'Scout', '', false),
+      ],
+      parties: [{ name: 'Ridge group', player_ids: ['p1', 'p2'] }, { name: 'Back line', player_ids: ['p2', 'p3'] }],
+    };
+    const [embed] = buildScoutingPost({ guild }).embeds;
+    assert.deepEqual(embed.fields.map((f) => [f.name, f.value]), [
+      ['Classes', '1 Scout'],
+      ['Priority players (1)', '**Alpha** · Scout'],
+      ['Usual parties', '**Ridge group** — Alpha'],
+    ]);
+  });
+
+  test('players on file but none ticked: the post says how to pick them', () => {
+    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', '', false)], parties: [] };
+    const [embed] = buildScoutingPost({ guild }).embeds;
+    assert.match(embed.description, /No priority players ticked yet/);
+    assert.deepEqual(embed.fields, []);
   });
 
   test('a guild with nothing on file says so', () => {
@@ -210,7 +236,7 @@ describe('POST /scouting/post', () => {
     scoutingChannel = null;
     db = createFakeDb({
       feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
-      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '' }],
+      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true }],
       signup_events: [
         { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'iron   VOW', starts_at: inMinutes(40) },
         { id: 'stranger', title: 'Guild War', status: 'open', opponent_guild: 'Nobody Knows', starts_at: inMinutes(40) },
