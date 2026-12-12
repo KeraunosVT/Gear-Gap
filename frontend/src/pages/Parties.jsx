@@ -33,11 +33,17 @@ const ROLE_STYLE = {
 };
 const WARN_TEXT = 'text-amber-700 dark:text-amber-400';
 const GOOD_TEXT = 'text-emerald-700 dark:text-emerald-400';
-const PARTY_IDS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
-// The last slot is the overflow/standby group rather than a numbered party, so
-// it's named for what it's used for and sits on the bench beside Absent. It is
-// still saved and posted like any other party, and still renameable.
+// Twelve numbered parties, then the standby group. The standby group is the
+// last slot rather than a numbered party, so it's named for what it's used for
+// and sits on the bench beside Absent. It is still saved and posted like any
+// other party, and still renameable.
+//
+// Party 12 is 'p13', not 'p12': 'p12' was the standby group's id while the
+// board had eleven parties, and saved rosters hold their Fill members under
+// it. Giving it back to Party 12 would move those members out of Fill. Names
+// come from position, so 'p13' is still called Party 12.
 const FILL_PARTY_ID = 'p12';
+const PARTY_IDS = [...Array.from({ length: 11 }, (_, i) => `p${i + 1}`), 'p13', FILL_PARTY_ID];
 const BOARD_PARTY_IDS = PARTY_IDS.filter((id) => id !== FILL_PARTY_ID);
 
 // Everyone not placed in a party or Absent sits in one pool. It's shown as a
@@ -1597,8 +1603,8 @@ export default function Parties() {
           </div>
 
           <div className="min-w-0">
-            {/* Six across on wide screens, so the 11 parties read as a row of
-                6 and a row of 5. Narrower screens step down the columns. */}
+            {/* Six across on wide screens, so the 12 parties read as two rows
+                of 6. Narrower screens step down the columns. */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3 items-start">
               {BOARD_PARTY_IDS.map((pid) => (
                 <PartyCard key={pid} pid={pid} name={partyNames[pid]} onRename={(v) => renameParty(pid, v)}
