@@ -151,10 +151,10 @@ export default function GuildFeuds() {
     return (guilds || []).filter((g) => g.name.toLowerCase().includes(q));
   }, [guilds, search]);
 
-  if (!guilds && !listError) return <PageShell><EmptyState>Opening the feud book…</EmptyState></PageShell>;
+  if (!guilds && !listError) return <PageShell width="full"><EmptyState>Opening the feud book…</EmptyState></PageShell>;
   if (listError) {
     return (
-      <PageShell>
+      <PageShell width="full">
         <ErrorState title="THE FEUD BOOK IS SHUT" message={listError} onRetry={loadList} />
       </PageShell>
     );
@@ -163,7 +163,7 @@ export default function GuildFeuds() {
   const open = detail && detail.id === selectedId ? detail : null;
 
   return (
-    <PageShell>
+    <PageShell width="full">
       <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
         <div>
           <div className="flex items-center gap-3 mb-2">
@@ -1061,7 +1061,7 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
   const compact = 'w-full bg-hall border border-line rounded-lg px-2 py-1.5 text-sm text-bone focus:outline-none focus:border-brass';
 
   return (
-    <Modal onClose={onClose} maxWidth="max-w-2xl" scrollable>
+    <Modal onClose={onClose} maxWidth="max-w-3xl" scrollable>
       <h2 className="font-display text-xl text-bone tracking-[0.06em] mb-1">Add players from a screenshot</h2>
       <p className="text-ash text-sm mb-5">
         Screenshot {guild.name}&apos;s member list in game, then add it here. Check the names it reads before adding them —
