@@ -1,5 +1,5 @@
 // backend/test/fakeFeudsDb.js — an in-memory stand-in for supabase-js over
-// the Feuds tables (migrations/26_feuds.sql), plus any other table a test
+// the Feuds tables (migrations/26_feuds.sql, 30's feud_choices), plus any other table a test
 // seeds. Not a test file itself: `npm test` only runs *.test.js.
 //
 // It keeps the parts of the schema the Feuds rules lean on, because those are
@@ -17,6 +17,7 @@ const UNIQUE = {
   feud_players: (r) => `${r.guild_id}|${String(r.name).toLowerCase()}`,
   feud_parties: (r) => `${r.guild_id}|${String(r.name).toLowerCase()}`,
   feud_party_members: (r) => `${r.party_id}|${r.player_id}`,
+  feud_choices: (r) => `${r.kind}|${String(r.name).toLowerCase()}`,
 };
 const FOREIGN = {
   feud_players: [['guild_id', 'feud_guilds']],
@@ -28,11 +29,11 @@ const CHILDREN = {
   feud_players: [['feud_party_members', 'player_id']],
   feud_parties: [['feud_party_members', 'party_id']],
 };
-const HAS_ID = new Set(['feud_guilds', 'feud_players', 'feud_parties']);
+const HAS_ID = new Set(['feud_guilds', 'feud_players', 'feud_parties', 'feud_choices']);
 
 function createFakeDb(seed = {}, { missing = [] } = {}) {
   const tables = {
-    feud_guilds: [], feud_players: [], feud_parties: [], feud_party_members: [],
+    feud_guilds: [], feud_players: [], feud_parties: [], feud_party_members: [], feud_choices: [],
     ...structuredClone(seed),
   };
   missing.forEach((t) => delete tables[t]);

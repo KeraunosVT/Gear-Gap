@@ -14,14 +14,34 @@
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
-const { createFeuds, createFeudsRouter, NEEDS_MIGRATION, MAX_PLAYER_NOTES, CLASS_NAMES } = require('../feuds');
+const {
+  createFeuds, createFeudsRouter, tidyNames,
+  NEEDS_MIGRATION, NEEDS_MIGRATION_30, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, CLASS_NAMES,
+} = require('../feuds');
 const registerFeuds = require('../admin/feuds');
 const { permissionForPath } = require('../permissions');
 const { createFakeDb } = require('./fakeFeudsDb');
 
+// The dropdown lists every test starts with, as migration 30 seeds them.
+const OPTIONS = { metaItems: ['Gravity', 'Fear Wand', 'Ramux GS'], partyTypes: ['Point Party', 'Kill Squad', 'Range Party', 'Melee Party'] };
+const seedChoices = () => ({
+  feud_choices: [
+    ...OPTIONS.metaItems.map((name, position) => ({ id: crypto.randomUUID(), kind: 'meta_item', name, position })),
+    ...OPTIONS.partyTypes.map((name, position) => ({ id: crypto.randomUUID(), kind: 'party_type', name, position })),
+  ],
+});
+
 let db;
 let server;
 let base;
+// What the stand-in screenshot reader answers, and every call it got.
+let readerReply;
+let readerCalls;
+const fakeReader = async (images) => {
+  readerCalls.push(images);
+  if (readerReply instanceof Error) throw readerReply;
+  return readerReply;
+};
 
 before(async () => {
   const app = express();
@@ -31,7 +51,7 @@ before(async () => {
     next();
   });
   // Fresh per request, so each test's database is the one the routes see.
-  app.use('/api/feuds', (req, res, next) => createFeudsRouter(createFeuds(db))(req, res, next));
+  app.use('/api/feuds', (req, res, next) => createFeudsRouter(createFeuds(db), { readNames: fakeReader })(req, res, next));
   app.use('/api/admin', (req, res, next) => {
     const router = express.Router();
     registerFeuds(router, { supabase: db });
@@ -42,7 +62,11 @@ before(async () => {
 });
 after(() => { server.closeAllConnections(); server.close(); });
 
-beforeEach(() => { db = createFakeDb(); });
+beforeEach(() => {
+  db = createFakeDb(seedChoices());
+  readerReply = [];
+  readerCalls = [];
+});
 
 async function call(method, path, body, user) {
   const headers = { 'content-type': 'application/json' };
@@ -117,6 +141,8 @@ describe('guilds — officers only', () => {
     assert.deepEqual(body.guilds.map((g) => [g.name, g.player_count]), [['Ashen Pact', 0], ['zephyr', 1]]);
     assert.equal(body.classes.length, 45);
     assert.ok(body.classes.includes('Steelheart'));
+    assert.deepEqual(body.meta_items, OPTIONS.metaItems);
+    assert.deepEqual(body.party_types, OPTIONS.partyTypes);
   });
 });
 
@@ -133,15 +159,41 @@ describe('players — any member', () => {
     assert.equal(p.created_by, undefined, 'Discord ids stay out of the reply');
   });
 
-  test('a player needs a name and a real class; one name per guild in any case', async () => {
+  test('a player needs a name; a class is optional but must be real; one name per guild in any case', async () => {
     const g = await addGuild();
     assert.equal((await addPlayer(g.id, { name: '', class: 'Scout' })).status, 400);
     assert.equal((await addPlayer(g.id, { name: 'One', class: 'Wizard' })).status, 400);
-    assert.equal((await addPlayer(g.id, { name: 'One' })).status, 400);
-    assert.equal((await addPlayer(g.id, { name: 'One', class: 'Scout' })).status, 200);
+    const bare = await addPlayer(g.id, { name: 'One' });
+    assert.equal(bare.status, 200);
+    assert.equal(playerNamed(bare.body.guild, 'One').class, null);
     const dupe = await addPlayer(g.id, { name: 'ONE', class: 'Ranger' });
     assert.equal(dupe.status, 409);
     assert.match(dupe.body.error, /already on Iron Covenant/);
+  });
+
+  test('swap class, meta item and party type are stored in the list’s spelling; off-list values are refused', async () => {
+    const g = await addGuild();
+    const res = await addPlayer(g.id, { name: 'One', class: 'Scout', swap_class: 'ranger', meta_item: 'fear wand', party_type: 'KILL SQUAD' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const p = playerNamed(res.body.guild, 'One');
+    assert.deepEqual([p.class, p.swap_class, p.meta_item, p.party_type], ['Scout', 'Ranger', 'Fear Wand', 'Kill Squad']);
+
+    const bad = [{ swap_class: 'Wizard' }, { meta_item: 'Spoon' }, { party_type: 'Picnic' }];
+    for (const extra of bad) {
+      const r = await addPlayer(g.id, { name: 'Two', ...extra });
+      assert.equal(r.status, 400, JSON.stringify(extra));
+    }
+    assert.equal(db.tables.feud_players.length, 1);
+  });
+
+  test('an edit can clear a dropdown with a blank, and leaves the ones it did not send', async () => {
+    const g = await addGuild();
+    const { body } = await addPlayer(g.id, { name: 'One', class: 'Scout', meta_item: 'Gravity', party_type: 'Point Party' });
+    const id = playerNamed(body.guild, 'One').id;
+    const res = await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { meta_item: '', swap_class: 'Seeker' });
+    assert.equal(res.status, 200);
+    const p = res.body.guild.players[0];
+    assert.deepEqual([p.class, p.swap_class, p.meta_item, p.party_type], ['Scout', 'Seeker', null, 'Point Party']);
   });
 
   test('the same name can be on two different guilds', async () => {
@@ -299,9 +351,164 @@ describe('guild notes', () => {
   });
 });
 
+describe('adding many at once — the screenshot import', () => {
+  const bulk = (guildId, players, user = MEMBER_B) => call('POST', `/api/feuds/${guildId}/players/bulk`, { players }, user);
+
+  test('adds every new name, skipping ones already on the guild or twice in the list', async () => {
+    const g = await addGuild();
+    await addPlayer(g.id, { name: 'Alpha', class: 'Scout' });
+    const res = await bulk(g.id, [{ name: 'alpha' }, { name: 'Bravo', class: 'templar' }, { name: 'Charlie' }, { name: 'BRAVO' }], MEMBER_C);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.added, ['Bravo', 'Charlie']);
+    assert.deepEqual(res.body.skipped, ['alpha', 'BRAVO']);
+    assert.deepEqual(res.body.guild.players.map((p) => [p.name, p.class]), [['Alpha', 'Scout'], ['Bravo', 'Templar'], ['Charlie', null]]);
+    assert.equal(playerNamed(res.body.guild, 'Charlie').created_by_name, 'Member C');
+  });
+
+  test('one bad entry refuses the lot; an empty or oversized list is refused', async () => {
+    const g = await addGuild();
+    assert.equal((await bulk(g.id, [{ name: 'Alpha' }, { name: 'Bravo', class: 'Wizard' }])).status, 400);
+    assert.equal((await bulk(g.id, [{ name: 'Alpha' }, { name: '  ' }])).status, 400);
+    assert.equal((await bulk(g.id, [])).status, 400);
+    const many = Array.from({ length: MAX_BULK_PLAYERS + 1 }, (_, i) => ({ name: `P${i}` }));
+    assert.equal((await bulk(g.id, many)).status, 400);
+    assert.equal(db.tables.feud_players.length, 0);
+  });
+
+  test('a guild that is gone is a 404', async () => {
+    assert.equal((await bulk(crypto.randomUUID(), [{ name: 'Alpha' }])).status, 404);
+  });
+});
+
+describe('reading names off a screenshot', () => {
+  async function read(guildId, files) {
+    const form = new FormData();
+    files.forEach(([name, type]) => form.append('images', new Blob([Buffer.from('fake image')], { type }), name));
+    const res = await fetch(`${base}/api/feuds/${guildId}/players/read`, { method: 'POST', body: form });
+    return { status: res.status, body: await res.json() };
+  }
+
+  test('sends every image to the reader and answers with the names, tidied; saves nothing', async () => {
+    const g = await addGuild();
+    readerReply = ['Alpha', '  Bravo  Two ', 'alpha', '', 'Charlie'];
+    const res = await read(g.id, [['one.png', 'image/png'], ['two.jpg', 'image/jpeg']]);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.names, ['Alpha', 'Bravo Two', 'Charlie']);
+    assert.equal(readerCalls.length, 1);
+    assert.deepEqual(readerCalls[0].map((i) => i.mimeType), ['image/png', 'image/jpeg']);
+    assert.equal(db.tables.feud_players.length, 0);
+  });
+
+  test('no file, or a file that is not an image, is refused without calling the reader', async () => {
+    const g = await addGuild();
+    assert.equal((await read(g.id, [])).status, 400);
+    assert.equal((await read(g.id, [['notes.txt', 'text/plain']])).status, 415);
+    assert.equal(readerCalls.length, 0);
+  });
+
+  test('a guild that is gone is a 404, without calling the reader', async () => {
+    assert.equal((await read(crypto.randomUUID(), [['one.png', 'image/png']])).status, 404);
+    assert.equal(readerCalls.length, 0);
+  });
+
+  test('a reader failure is a plain message, not its own error', async () => {
+    const g = await addGuild();
+    readerReply = new Error('GEMINI_API_KEY is not set');
+    const res = await read(g.id, [['one.png', 'image/png']]);
+    assert.equal(res.status, 502);
+    assert.match(res.body.error, /Couldn't read names/);
+  });
+
+  test('tidyNames drops blanks and case-insensitive repeats, and clips long names', () => {
+    assert.deepEqual(tidyNames(['A', 'a', ' ', null, 'B']), ['A', 'B']);
+    assert.equal(tidyNames(['x'.repeat(60)])[0].length, 40);
+    assert.deepEqual(tidyNames('not a list'), []);
+  });
+});
+
+describe('the dropdown lists — officers only', () => {
+  const save = (kind, items, user = OFFICER) => call('PUT', `/api/admin/feuds/choices/${kind}`, { items }, user);
+  const listOf = async (kind) => (await call('GET', '/api/feuds')).body.choices[kind];
+
+  test('sit behind attendance with the rest of the officer routes', () => {
+    assert.equal(permissionForPath('/feuds/choices/meta_item'), 'attendance');
+  });
+
+  test('the page gets both lists in their order, as names and with ids', async () => {
+    const { body } = await call('GET', '/api/feuds');
+    assert.deepEqual(body.meta_items, OPTIONS.metaItems);
+    assert.deepEqual(body.party_types, OPTIONS.partyTypes);
+    assert.deepEqual(body.choices.party_type.map((c) => c.name), OPTIONS.partyTypes);
+    assert.ok(body.choices.meta_item.every((c) => c.id));
+  });
+
+  test('adding, reordering and removing in one save; a new choice is usable straight away', async () => {
+    const [gravity, fear, ramux] = await listOf('meta_item');
+    const res = await save('meta_item', [{ id: ramux.id, name: 'Ramux GS' }, { name: ' Tevent  Sword ' }, { id: gravity.id, name: 'Gravity' }]);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.meta_items, ['Ramux GS', 'Tevent Sword', 'Gravity']);
+    assert.ok(!res.body.meta_items.includes(fear.name));
+    assert.equal(db.tables.feud_choices.find((c) => c.name === 'Tevent Sword').created_by_name, 'Officer A');
+
+    const g = await addGuild();
+    assert.equal((await addPlayer(g.id, { name: 'One', meta_item: 'tevent sword' })).status, 200);
+    assert.equal((await addPlayer(g.id, { name: 'Two', meta_item: 'Fear Wand' })).status, 400, 'removed from the list');
+  });
+
+  test('renaming a choice renames it on every player who had it; removing one leaves players as they were', async () => {
+    const g = await addGuild();
+    await addPlayer(g.id, { name: 'One', party_type: 'Kill Squad' });
+    await addPlayer(g.id, { name: 'Two', party_type: 'Melee Party' });
+    const list = await listOf('party_type');
+    const items = list.filter((c) => c.name !== 'Melee Party')
+      .map((c) => (c.name === 'Kill Squad' ? { id: c.id, name: 'Dive Squad' } : c));
+    assert.equal((await save('party_type', items)).status, 200);
+    const { body } = await call('GET', `/api/feuds/${g.id}`);
+    assert.equal(playerNamed(body.guild, 'One').party_type, 'Dive Squad');
+    assert.equal(playerNamed(body.guild, 'Two').party_type, 'Melee Party');
+    assert.deepEqual(await listOf('meta_item').then((l) => l.map((c) => c.name)), OPTIONS.metaItems, 'the other list is untouched');
+  });
+
+  test('blank or repeated names, an unknown list, or an id that is gone are refused, changing nothing', async () => {
+    const before = structuredClone(db.tables.feud_choices);
+    assert.equal((await save('meta_item', [{ name: 'Gravity' }, { name: 'gravity' }])).status, 400);
+    assert.equal((await save('meta_item', [{ name: '  ' }])).status, 400);
+    assert.equal((await save('weapon', [{ name: 'X' }])).status, 404);
+    assert.equal((await save('meta_item', [{ id: crypto.randomUUID(), name: 'X' }])).status, 409);
+    assert.deepEqual(db.tables.feud_choices, before);
+  });
+
+  test('a list can be emptied', async () => {
+    const res = await save('party_type', []);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.party_types, []);
+  });
+});
+
+describe('before migration 30', () => {
+  test('a missing choices table says to run it', async () => {
+    db = createFakeDb({}, { missing: ['feud_choices'] });
+    const res = await call('GET', '/api/feuds');
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, NEEDS_MIGRATION_30);
+  });
+
+  test('a read naming the new columns says to run it', async () => {
+    // A database that answers every query as Postgres does for an unknown column.
+    const fail = { data: null, error: { code: '42703', message: 'column feud_players.swap_class does not exist' } };
+    const q = new Proxy({}, {
+      get: (_, prop) => (prop === 'then' ? (resolve) => resolve(fail) : () => q),
+    });
+    db = { from: () => q };
+    const res = await call('GET', '/api/feuds');
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, NEEDS_MIGRATION_30);
+  });
+});
+
 describe('before migration 26', () => {
   test('every route says so rather than failing blind', async () => {
-    db = createFakeDb({}, { missing: ['feud_guilds', 'feud_players', 'feud_parties', 'feud_party_members'] });
+    db = createFakeDb({}, { missing: ['feud_guilds', 'feud_players', 'feud_parties', 'feud_party_members', 'feud_choices'] });
     const list = await call('GET', '/api/feuds');
     assert.equal(list.status, 503);
     assert.equal(list.body.error, NEEDS_MIGRATION);

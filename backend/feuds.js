@@ -9,11 +9,20 @@
 // Everything a person writes keeps who wrote it, by Discord id and the name
 // they had at the time; the page shows the name.
 //
+// A player has a name, and optionally a class, a swap class, a meta item, a
+// party type and notes (migration 30). The class dropdowns use the class list
+// below; Meta Item and Party Type use feud_choices, lists officers edit on the
+// page (setChoices, behind 'attendance' in ./admin/feuds.js). Players
+// can also be added in bulk, from names read off a screenshot of the guild's
+// member list; those start with only a name.
+//
 // This file is the rules and the data layer (createFeuds) plus the member
 // routes (createFeudsRouter), mounted at /api/feuds by server.js. The Discord
 // post built from the same data is ./scouting.js.
 const express = require('express');
+const multer = require('multer');
 const { fetchAll } = require('./pagedRead');
+const vision = require('./vision');
 const weaponClasses = require('../shared/weaponClasses.json');
 
 const MAX_GUILD_NAME = 40;
@@ -25,17 +34,34 @@ const MAX_PLAYER_NOTES = 500;
 // request from linking a whole roster at once.
 const MIN_PARTY = 2;
 const MAX_PARTY = 20;
+// One member list screenshot holds a few dozen names; a few screenshots cover
+// a big guild. The cap only stops one request from writing hundreds of rows.
+const MAX_BULK_PLAYERS = 150;
+const MAX_SCAN_IMAGES = 6;
+const MAX_SCAN_BYTES = 15 * 1024 * 1024;
 
 // The class list, from the one class vocabulary the site has. Stored in its
 // canonical spelling whatever case it arrives in.
 const CLASS_NAMES = [...new Set(Object.values(weaponClasses))].sort((a, b) => a.localeCompare(b));
-const CLASS_BY_LOWER = new Map(CLASS_NAMES.map((c) => [c.toLowerCase(), c]));
+
+// The officer-kept dropdown lists (feud_choices.kind), with the player column
+// each fills and the words its messages use.
+const CHOICE_KINDS = {
+  meta_item: { column: 'meta_item', listKey: 'meta_items', label: 'meta item' },
+  party_type: { column: 'party_type', listKey: 'party_types', label: 'party type' },
+};
+const MAX_CHOICES = 50;
+const MAX_CHOICE_NAME = 40;
+
+const byLower = (list) => new Map(list.map((c) => [c.toLowerCase(), c]));
+const CLASS_BY_LOWER = byLower(CLASS_NAMES);
 
 const NEEDS_MIGRATION = 'The Feuds page needs migration 26 to be run first.';
+const NEEDS_MIGRATION_30 = 'The Feuds page needs migration 30 to be run first.';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GUILD_COLUMNS = 'id, name, notes, notes_updated_by_name, notes_updated_at, created_by_name, created_at';
-const PLAYER_COLUMNS = 'id, guild_id, name, class, notes, created_by_name, created_at, updated_by_name, updated_at';
+const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_item, party_type, notes, created_by_name, created_at, updated_by_name, updated_at';
 const PARTY_COLUMNS = 'id, guild_id, name, created_by_name, created_at';
 
 function httpError(status, message, extra = {}) {
@@ -56,6 +82,16 @@ function cleanNotes(v, max) {
 
 const cleanClass = (v) => CLASS_BY_LOWER.get(String(v ?? '').trim().toLowerCase()) || null;
 
+// An optional dropdown value: blank is null, a value on the list comes back in
+// the list's spelling, anything else is refused with `message`.
+function cleanChoice(v, lookup, message) {
+  const raw = String(v ?? '').trim();
+  if (!raw) return null;
+  const hit = lookup.get(raw.toLowerCase());
+  if (!hit) throw httpError(400, message);
+  return hit;
+}
+
 const sameName = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
@@ -68,6 +104,9 @@ function sameMoment(a, b) {
 
 // Postgres's "no such table", or PostgREST's word for the same thing.
 const isMissingTable = (err) => Boolean(err) && (err.code === '42P01' || err.code === 'PGRST205');
+// The same for a column: what a read or a write naming migration 30's columns
+// gets before it has run.
+const isMissingColumn = (err) => Boolean(err) && (err.code === '42703' || err.code === 'PGRST204');
 const isUniqueViolation = (err) => Boolean(err) && err.code === '23505';
 
 function who(user) {
@@ -208,17 +247,103 @@ function createFeuds(supabase) {
     return getGuild(guildId);
   }
 
-  function playerFields(input, { partial = false } = {}) {
+  // ── THE DROPDOWN LISTS ────────────────────────────────────────────────────
+  // Every choice of both kinds, each list in its own order.
+  async function choiceRows() {
+    const { data, error } = await supabase.from('feud_choices').select('id, kind, name, position').order('position');
+    if (isMissingTable(error)) throw httpError(503, NEEDS_MIGRATION_30);
+    if (error) throw error;
+    return (data || []).sort((a, b) => (a.position - b.position) || byName(a, b));
+  }
+
+  // What the page's dropdowns offer: names for each list, and the rows with
+  // their ids under `choices`, which the officers' editor saves against.
+  async function getOptions() {
+    const rows = await choiceRows();
+    const out = { classes: CLASS_NAMES, choices: {} };
+    for (const [kind, { listKey }] of Object.entries(CHOICE_KINDS)) {
+      const mine = rows.filter((r) => r.kind === kind);
+      out[listKey] = mine.map((r) => r.name);
+      out.choices[kind] = mine.map(({ id, name }) => ({ id, name }));
+    }
+    return out;
+  }
+
+  // The lookups playerFields checks values against.
+  async function choiceLookups() {
+    const rows = await choiceRows();
+    return Object.fromEntries(Object.keys(CHOICE_KINDS)
+      .map((kind) => [kind, byLower(rows.filter((r) => r.kind === kind).map((r) => r.name))]));
+  }
+
+  // Officers: replace one list with `items`, in order. An item with the id of
+  // an existing choice keeps it, renamed if its name changed, and every player
+  // who had the old name gets the new one. A choice left out is removed;
+  // players who had it keep it as written. An item with no id is new.
+  async function setChoices(kind, items, user) {
+    const spec = CHOICE_KINDS[kind];
+    if (!spec) throw httpError(404, 'There is no such list.');
+    const list = Array.isArray(items) ? items : [];
+    if (list.length > MAX_CHOICES) throw httpError(400, `A list can have at most ${MAX_CHOICES} choices.`);
+
+    const current = (await choiceRows()).filter((r) => r.kind === kind);
+    const byId = new Map(current.map((r) => [r.id, r]));
+    const seen = new Set();
+    const wanted = list.map((item, position) => {
+      const name = cleanLine(item?.name, MAX_CHOICE_NAME);
+      if (!name) throw httpError(400, `Every ${spec.label} needs a name.`);
+      if (seen.has(name.toLowerCase())) throw httpError(400, `${name} is on the list twice.`);
+      seen.add(name.toLowerCase());
+      const id = item?.id ? String(item.id) : null;
+      if (id && !byId.has(id)) throw httpError(409, 'Someone else changed this list while you were editing. Reload and try again.');
+      return { id, name, position };
+    });
+
+    const keep = new Set(wanted.filter((w) => w.id).map((w) => w.id));
+    const gone = current.filter((r) => !keep.has(r.id));
+    if (gone.length) check(await supabase.from('feud_choices').delete().in('id', gone.map((r) => r.id)));
+
+    const by = who(user);
+    for (const w of wanted.filter((x) => x.id)) {
+      const before = byId.get(w.id);
+      if (before.name === w.name && before.position === w.position) continue;
+      const { error } = await supabase.from('feud_choices').update({ name: w.name, position: w.position }).eq('id', w.id);
+      if (isUniqueViolation(error)) throw httpError(409, `Two names swapped places. Save one rename, then the other.`);
+      if (error) throw error;
+      if (before.name !== w.name) {
+        check(await supabase.from('feud_players').update({ [spec.column]: w.name }).eq(spec.column, before.name));
+      }
+    }
+
+    const fresh = wanted.filter((w) => !w.id);
+    if (fresh.length) {
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('feud_choices').insert(fresh.map((w) => ({
+        kind, name: w.name, position: w.position, created_by: by.id, created_by_name: by.name, created_at: now,
+      })));
+      if (isUniqueViolation(error)) throw httpError(409, 'Someone else changed this list while you were editing. Reload and try again.');
+      if (error) throw error;
+    }
+    return getOptions();
+  }
+
+  function playerFields(input, { partial = false, lookups } = {}) {
     const out = {};
     if (!partial || input.name !== undefined) {
       const name = cleanLine(input.name, MAX_PLAYER_NAME);
       if (!name) throw httpError(400, 'Give the player a name.');
       out.name = name;
     }
-    if (!partial || input.class !== undefined) {
-      const cls = cleanClass(input.class);
-      if (!cls) throw httpError(400, 'Pick their class.');
-      out.class = cls;
+    // Every dropdown is optional; a blank one clears it.
+    if (!partial || input.class !== undefined) out.class = cleanChoice(input.class, CLASS_BY_LOWER, 'Pick a class from the list.');
+    if (!partial || input.swap_class !== undefined) {
+      out.swap_class = cleanChoice(input.swap_class, CLASS_BY_LOWER, 'Pick a swap class from the list.');
+    }
+    if (!partial || input.meta_item !== undefined) {
+      out.meta_item = cleanChoice(input.meta_item, lookups.meta_item, 'Pick a meta item from the list.');
+    }
+    if (!partial || input.party_type !== undefined) {
+      out.party_type = cleanChoice(input.party_type, lookups.party_type, 'Pick a party type from the list.');
     }
     if (!partial || input.notes !== undefined) out.notes = cleanNotes(input.notes, MAX_PLAYER_NOTES);
     return out;
@@ -226,7 +351,7 @@ function createFeuds(supabase) {
 
   async function addPlayer(guildId, input, user) {
     const guild = await guildRow(guildId);
-    const fields = playerFields(input || {});
+    const fields = playerFields(input || {}, { lookups: await choiceLookups() });
     const by = who(user);
     const now = new Date().toISOString();
     const { error } = await supabase.from('feud_players').insert({
@@ -241,10 +366,48 @@ function createFeuds(supabase) {
     return getGuild(guild.id);
   }
 
+  // Many at once, as the screenshot import sends them. A name already on the
+  // guild, or twice in the list, is skipped rather than failing the lot; the
+  // answer says which were added and which were skipped.
+  async function addPlayers(guildId, list, user) {
+    const guild = await getGuild(guildId);
+    const items = Array.isArray(list) ? list : [];
+    if (!items.length) throw httpError(400, 'Tick at least one name to add.');
+    if (items.length > MAX_BULK_PLAYERS) throw httpError(400, `Add at most ${MAX_BULK_PLAYERS} players at a time.`);
+
+    const lookups = await choiceLookups();
+    const taken = new Set(guild.players.map((p) => p.name.toLowerCase()));
+    const rows = [];
+    const skipped = [];
+    for (const item of items) {
+      const fields = playerFields(item || {}, { lookups });
+      const key = fields.name.toLowerCase();
+      if (taken.has(key)) { skipped.push(fields.name); continue; }
+      taken.add(key);
+      rows.push(fields);
+    }
+
+    if (rows.length) {
+      const by = who(user);
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('feud_players').insert(rows.map((fields) => ({
+        guild_id: guild.id, ...fields,
+        created_by: by.id, created_by_name: by.name, created_at: now,
+        updated_by: by.id, updated_by_name: by.name, updated_at: now,
+      })));
+      // Someone added one of these names between the read and the insert. The
+      // insert is all or nothing, so nothing went in.
+      if (isUniqueViolation(error)) throw httpError(409, 'Someone added one of those names just now. Read the screenshot again and retry.');
+      if (error?.code === '23503') throw httpError(404, 'That guild is no longer on the page.');
+      if (error) throw error;
+    }
+    return { guild: await getGuild(guild.id), added: rows.map((r) => r.name), skipped };
+  }
+
   async function updatePlayer(guildId, playerId, input, user) {
     const guild = await guildRow(guildId);
     if (!UUID_RE.test(String(playerId || ''))) throw httpError(404, 'That player has been removed.');
-    const fields = playerFields(input || {}, { partial: true });
+    const fields = playerFields(input || {}, { partial: true, lookups: await choiceLookups() });
     if (!Object.keys(fields).length) return getGuild(guild.id);
     const by = who(user);
     const { data, error } = await supabase.from('feud_players')
@@ -317,16 +480,77 @@ function createFeuds(supabase) {
   }
 
   return {
+    getOptions, setChoices,
     listGuilds, getGuild, findGuildByName,
     addGuild, renameGuild, removeGuild,
-    setGuildNotes, addPlayer, updatePlayer, removePlayer, addParty, removeParty,
+    setGuildNotes, addPlayer, addPlayers, updatePlayer, removePlayer, addParty, removeParty,
   };
 }
 
+// ── READING NAMES OFF A SCREENSHOT ──────────────────────────────────────────
+// Reads only. The page shows what was read; the member fixes typos, unticks
+// anything wrong and then adds the rest through addPlayers.
+const NAMES_PROMPT = `These are screenshots from the game Throne and Liberty showing a guild's
+member list (or a similar list of player characters, such as a party, raid or
+scoreboard).
+
+List every player character name you can see in the list, in the order shown,
+top to bottom, across all images.
+
+- Copy each name exactly, letter for letter, keeping capitals, accents and
+  digits. Do not translate or "correct" them.
+- Leave out everything that isn't a character's name: column headings, guild
+  names, titles, ranks, levels, class or weapon names, online/offline status,
+  dates, numbers, buttons and chat text.
+- A name cut off at the edge of the picture: include what can be read.
+- If the same name appears in more than one image, list it once.
+
+Return ONLY a JSON object: { "names": ["Name1", "Name2", ...] }. If there are no
+names, return { "names": [] }.`;
+
+const NAMES_SCHEMA = {
+  type: 'object',
+  properties: { names: { type: 'array', items: { type: 'string' } } },
+  required: ['names'],
+  additionalProperties: false,
+};
+
+// What came back, tidied: one line each, clipped to a player name's length,
+// blanks dropped, and the second of any two names that match ignoring case.
+function tidyNames(names) {
+  const seen = new Set();
+  const out = [];
+  for (const n of Array.isArray(names) ? names : []) {
+    const name = cleanLine(n, MAX_PLAYER_NAME);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+  }
+  return out;
+}
+
+async function readNamesFromImages(images) {
+  const parsed = await vision.readImages({
+    prompt: NAMES_PROMPT,
+    images,
+    schema: NAMES_SCHEMA,
+    schemaName: 'feud_member_names',
+    unavailable: 'reading names from a screenshot',
+  });
+  return parsed?.names;
+}
+
+const scanUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_SCAN_BYTES, files: MAX_SCAN_IMAGES },
+});
+
 // The error a route answers with: the rule's own message and status, "needs
-// migration 26" for a missing table, and a plain failure for anything else.
+// migration 26" for a missing table, "needs migration 30" for a missing column,
+// and a plain failure for anything else.
 function sendError(res, err, fallback) {
   if (isMissingTable(err)) return res.status(503).json({ error: NEEDS_MIGRATION });
+  if (isMissingColumn(err)) return res.status(503).json({ error: NEEDS_MIGRATION_30 });
   if (err?.status) {
     const { status, message, ...extra } = err;
     return res.status(status).json({ error: message, ...extra });
@@ -337,7 +561,11 @@ function sendError(res, err, fallback) {
 
 // The member routes. Any signed-in member may use every one of them — the
 // login wall in server.js is the only gate.
-function createFeudsRouter(feuds) {
+//
+// `scanLimiter` goes in front of the screenshot route, which costs a vision
+// request each time; server.js passes its per-member hourly limit. `readNames`
+// is the reader itself, swapped out by the tests.
+function createFeudsRouter(feuds, { scanLimiter = null, readNames = readNamesFromImages } = {}) {
   const router = express.Router();
   const route = (fallback, fn) => async (req, res) => {
     if (!feuds) return res.status(503).json({ error: 'Database not configured.' });
@@ -349,7 +577,10 @@ function createFeudsRouter(feuds) {
   };
 
   router.get('/', route("Couldn't load the Feuds page.", async (req, res) => {
-    res.json({ guilds: await feuds.listGuilds(), classes: CLASS_NAMES });
+    // One after the other: before migration 26 the guilds are what's missing,
+    // and that's the message to show.
+    const guilds = await feuds.listGuilds();
+    res.json({ guilds, ...(await feuds.getOptions()) });
   }));
 
   router.get('/:id', route("Couldn't load that guild.", async (req, res) => {
@@ -363,6 +594,30 @@ function createFeudsRouter(feuds) {
 
   router.post('/:id/players', route("Couldn't add that player.", async (req, res) => {
     res.json({ guild: await feuds.addPlayer(req.params.id, req.body, req.user) });
+  }));
+
+  router.post('/:id/players/bulk', route("Couldn't add those players.", async (req, res) => {
+    res.json(await feuds.addPlayers(req.params.id, req.body?.players, req.user));
+  }));
+
+  // Reads names and saves nothing. The guild is checked first so a stale page
+  // doesn't spend a vision request on a guild that's gone.
+  const scan = [scanLimiter, scanUpload.array('images', MAX_SCAN_IMAGES)].filter(Boolean);
+  router.post('/:id/players/read', ...scan, route("Couldn't read that screenshot.", async (req, res) => {
+    await feuds.getGuild(req.params.id);
+    const files = req.files || [];
+    if (!files.length) throw httpError(400, 'Add a screenshot of their member list.');
+    if (files.some((f) => !f.mimetype?.startsWith('image/'))) {
+      throw httpError(415, 'Please upload image files (PNG or JPG screenshots).');
+    }
+    let names;
+    try {
+      names = tidyNames(await readNames(files.map((f) => ({ buffer: f.buffer, mimeType: f.mimetype }))));
+    } catch (err) {
+      console.error('feuds: name read failed:', err?.message);
+      throw httpError(502, "Couldn't read names from that screenshot. Try a clearer one, cropped to the member list.");
+    }
+    res.json({ names });
   }));
 
   router.patch('/:id/players/:playerId', route("Couldn't save that player.", async (req, res) => {
@@ -392,7 +647,9 @@ module.exports = {
   cleanLine,
   cleanNotes,
   cleanClass,
-  CLASS_NAMES,
+  tidyNames,
+  CLASS_NAMES, CHOICE_KINDS, MAX_CHOICES, MAX_CHOICE_NAME,
   MAX_GUILD_NAME, MAX_PLAYER_NAME, MAX_PARTY_NAME, MAX_GUILD_NOTES, MAX_PLAYER_NOTES, MIN_PARTY, MAX_PARTY,
-  NEEDS_MIGRATION,
+  MAX_BULK_PLAYERS, MAX_SCAN_IMAGES,
+  NEEDS_MIGRATION, NEEDS_MIGRATION_30,
 };

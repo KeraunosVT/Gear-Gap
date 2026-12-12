@@ -1,5 +1,5 @@
 // backend/admin/feuds.js — officers put a guild on the Feuds page, rename it
-// or take it off. Registered onto the one admin router by ../admin.js; access
+// or take it off, and keep the Meta Item and Party Type dropdown lists. Registered onto the one admin router by ../admin.js; access
 // is gated by route prefix in ../permissions.js ('/feuds' → 'attendance'), and
 // every write here lands in the audit log.
 //
@@ -28,6 +28,12 @@ module.exports = function registerFeuds(router, ctx) {
   router.patch('/feuds/:id', route("Couldn't rename that guild.", async (req, res) => {
     const guild = await feuds.renameGuild(req.params.id, req.body?.name);
     res.json({ guild });
+  }));
+
+  // The Meta Item or Party Type list, whole and in order:
+  // { items: [{ id?, name }] }. Answers with every dropdown list.
+  router.put('/feuds/choices/:kind', route("Couldn't save that list.", async (req, res) => {
+    res.json(await feuds.setChoices(req.params.kind, req.body?.items, req.user));
   }));
 
   // Takes its players, notes and parties with it.

@@ -45,20 +45,36 @@ const md = (s) => String(s ?? '').replace(/([\\*_`~|>])/g, '\\$1');
 const clip = (s, max) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+// Players added from a screenshot have no class yet; they're counted on the
+// end as "class unknown" rather than mixed in with the rest.
 function classMixLine(players) {
   const counts = {};
-  players.forEach((p) => { counts[p.class] = (counts[p.class] || 0) + 1; });
-  return Object.entries(counts)
+  let unknown = 0;
+  players.forEach((p) => {
+    if (p.class) counts[p.class] = (counts[p.class] || 0) + 1;
+    else unknown += 1;
+  });
+  const parts = Object.entries(counts)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, n]) => `${n} ${md(name)}`)
-    .join(' · ');
+    .map(([name, n]) => `${n} ${md(name)}`);
+  if (unknown) parts.push(`${unknown} class unknown`);
+  return parts.join(' · ');
+}
+
+// "Scout / Ranger · Item · Frontline": whichever of class, swap class, meta
+// item and party type are filled in.
+function playerDetail(p) {
+  const cls = [p.class, p.swap_class].filter(Boolean).map(md).join(' / ');
+  return [cls, md(p.meta_item || ''), md(p.party_type || '')].filter(Boolean).join(' · ');
 }
 
 /**
  * The post itself. Pure — no I/O — so the wording is testable.
  *
  * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
- *   notes, players [{ id, name, class, notes }], parties [{ name, player_ids }].
+ *   notes, players [{ id, name, class, swap_class, meta_item, party_type, notes }],
+ *   parties [{ name, player_ids }]. Everything on a player but the name may be
+ *   empty.
  * @param {{ title: string, startsAt: string|Date|null }} [event]  The signup
  *   this is for, when there is one.
  * @param {string} [note]  The officer's own line, posted as message text.
@@ -84,7 +100,8 @@ function buildScoutingPost({ guild, event = null, note = '', house = '', pageUrl
     fields.push({
       name: `Players (${players.length})`,
       value: fitLines(players.map((p) => {
-        const line = `**${md(p.name)}** · ${md(p.class)}`;
+        const detail = playerDetail(p);
+        const line = detail ? `**${md(p.name)}** · ${detail}` : `**${md(p.name)}**`;
         const said = oneLine(p.notes);
         return said ? `${line} — ${clip(said, PLAYER_NOTE_MAX)}` : line;
       })),

@@ -89,6 +89,18 @@ const buildScanLimiter = rateLimit({
   message: { error: `Too many build scans — the limit is ${BUILD_SCAN_LIMIT_PER_HOUR} per hour. Try again later.` },
 });
 
+// And for reading names off a guild's member list on the Feuds page. Logging a
+// big guild takes a few screenshots, so the allowance is a little larger.
+const FEUD_SCAN_LIMIT_PER_HOUR = parseInt(process.env.FEUD_SCAN_LIMIT_PER_HOUR, 10) || 10;
+const feudScanLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: FEUD_SCAN_LIMIT_PER_HOUR,
+  keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: `Too many screenshot reads — the limit is ${FEUD_SCAN_LIMIT_PER_HOUR} per hour. Try again later.` },
+});
+
 // CORS allowlist. The frontend is served same-origin by this server, so no
 // cross-origin access is needed in production — `origin: false` sends no CORS
 // headers at all (same-origin requests are unaffected). For local dev (Vite on
@@ -700,7 +712,7 @@ app.get('/api/elite-timers', async (req, res) => {
 // Every member can add a listed guild's players, classes and notes, write its
 // shared notes and link its usual parties; only officers ('attendance', under
 // /api/admin/feuds) add, rename or remove a guild. See backend/feuds.js.
-app.use('/api/feuds', createFeudsRouter(supabase ? createFeuds(supabase) : null));
+app.use('/api/feuds', createFeudsRouter(supabase ? createFeuds(supabase) : null, { scanLimiter: feudScanLimiter }));
 
 // ── VODS: a member's own recordings of the nights that need them ───────────
 // Always the caller's own. Officers pick the nights and review them under

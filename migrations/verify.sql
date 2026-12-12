@@ -435,6 +435,24 @@ select '29 · questionnaires.lock_answers',
         where table_schema = 'public' and table_name = 'questionnaires' and column_name = 'lock_answers') = 1
 union all
 
+-- ── 30_feud_player_fields ───────────────────────────────────────────────────
+-- Every Feuds read names these; missing, the whole page says "needs migration 30".
+select '30 · feud_players carries swap class, meta item and party type',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players'
+          and column_name in ('swap_class', 'meta_item', 'party_type')) = 3
+union all
+-- The Meta Item and Party Type dropdowns, and officers' edits to them.
+select '30 · feud_choices table with its unique (kind, lower(name)) index',
+       to_regclass('public.feud_choices') is not null
+       and exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'feud_choices_kind_name_idx')
+union all
+-- Players read off a screenshot are added with no class.
+select '30 · feud_players.class is optional',
+       coalesce((select is_nullable = 'YES' from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players' and column_name = 'class'), false)
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

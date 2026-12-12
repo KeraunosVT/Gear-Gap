@@ -84,6 +84,25 @@ describe('buildScoutingPost', () => {
     assert.deepEqual(parties, ['**Ridge group** — Alpha, Charlie', '**Front line** — Alpha, Bravo']);
   });
 
+  test('a player shows whichever of swap class, meta item and party type are filled; no class is counted apart', () => {
+    const guild = {
+      ...GUILD,
+      players: [
+        { ...player('p1', 'Alpha', 'Scout'), swap_class: 'Ranger', meta_item: 'Big_Bow', party_type: 'Frontline' },
+        { ...player('p2', 'Bravo', null), party_type: 'Bomb' },
+        player('p3', 'Charlie', null, 'Seen at Ridge.'),
+      ],
+      parties: [],
+    };
+    const [embed] = buildScoutingPost({ guild }).embeds;
+    assert.equal(embed.fields[0].value, '1 Scout · 2 class unknown');
+    assert.deepEqual(embed.fields[1].value.split('\n'), [
+      '**Alpha** · Scout / Ranger · Big\\_Bow · Frontline',
+      '**Bravo** · Bomb',
+      '**Charlie** — Seen at Ridge.',
+    ]);
+  });
+
   test('a guild with nothing on file says so', () => {
     const [embed] = buildScoutingPost({ guild: { id: 'g', name: 'New Kids', notes: '', players: [], parties: [] } }).embeds;
     assert.match(embed.description, /Nothing on file for them yet/);
