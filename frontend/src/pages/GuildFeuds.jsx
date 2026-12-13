@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Swords, Plus, Pencil, Trash2, Link2, X, Send, Loader2, Check, ArrowUp, ArrowDown, ImageUp, ListChecks } from 'lucide-react';
+import { Swords, Plus, Pencil, Trash2, Link2, X, Send, Loader2, Check, ArrowUp, ArrowDown, ImageUp, ListChecks, ChevronDown } from 'lucide-react';
 import { useAuth } from '../auth';
 import { PageShell } from '../components/ui/PageShell';
 import Button from '../components/ui/Button';
@@ -43,14 +43,15 @@ const initials = (name) => String(name || '')
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 // The player table's columns, in order. `choices` names the list in `options`
-// a dropdown column picks from; every column sorts. Caller and Priority are
+// a dropdown column picks from (`multi`: any number of them); every column
+// sorts. Caller and Priority are
 // ticks (`flag`): only Priority players go into the Discord post, and callers
 // are listed under Caller there.
 const COLUMNS = [
   { key: 'name', label: 'Name', width: 'w-[16%]' },
   { key: 'class', label: 'Class', choices: 'classes', width: 'w-[12%]' },
   { key: 'swap_class', label: 'Swap Class', choices: 'classes', width: 'w-[12%]' },
-  { key: 'meta_item', label: 'Meta Item', choices: 'meta_items', width: 'w-[14%]' },
+  { key: 'meta_items', label: 'Meta Item', choices: 'meta_items', multi: true, width: 'w-[14%]' },
   { key: 'party_type', label: 'Party Type', choices: 'party_types', width: 'w-[11%]' },
   { key: 'notes', label: 'Notes' },
   { key: 'caller', label: 'Caller', width: 'w-[6%]', flag: true },
@@ -75,8 +76,9 @@ function sortPlayers(rows, key, dir) {
   const sign = dir === 'desc' ? -1 : 1;
   return [...rows].sort((a, b) => {
     if (FLAGS.some((f) => f.key === key)) return ((Number(b[key] === true) - Number(a[key] === true)) * sign) || byName(a, b);
-    const va = String(a[key] ?? '').trim();
-    const vb = String(b[key] ?? '').trim();
+    const text = (v) => (Array.isArray(v) ? v.join(', ') : String(v ?? '')).trim();
+    const va = text(a[key]);
+    const vb = text(b[key]);
     if (!va !== !vb) return va ? -1 : 1;
     return (va.localeCompare(vb, undefined, { sensitivity: 'base' }) * sign) || byName(a, b);
   });
@@ -644,7 +646,11 @@ function Parties({ guild, linking, picked, onStart, onStop, onChange, flash }) {
 
 // ── ADD A PLAYER ────────────────────────────────────────────────────────────
 // Only the name is needed; every dropdown can be filled in later.
-const BLANK_PLAYER = { name: '', class: '', swap_class: '', meta_item: '', party_type: '', notes: '' };
+const BLANK_PLAYER = { name: '', class: '', swap_class: '', meta_items: [], party_type: '', notes: '' };
+// A form value as the row has it (a list for meta items, text for the rest),
+// and whether a form value differs from what the player has.
+const fromPlayer = (player, key) => (Array.isArray(BLANK_PLAYER[key]) ? [...(player[key] || [])] : (player[key] || ''));
+const sameValue = (a, b) => (Array.isArray(a) ? JSON.stringify(a) === JSON.stringify(b || []) : a === (b || ''));
 
 function AddPlayerForm({ guild, options, onChange }) {
   const [form, setForm] = useState(BLANK_PLAYER);
@@ -684,7 +690,9 @@ function AddPlayerForm({ guild, options, onChange }) {
       {DROPDOWNS.map((c) => (
         <div key={c.key} className="flex-[1_1_150px] min-w-0">
           <label htmlFor={`feud-p-${c.key}`} className={LABEL}>{c.label}</label>
-          <ChoiceSelect id={`feud-p-${c.key}`} value={form[c.key]} onChange={set(c.key)} choices={options[c.choices]} />
+          {c.multi
+            ? <MultiChoice id={`feud-p-${c.key}`} value={form[c.key]} onChange={set(c.key)} choices={options[c.choices]} />
+            : <ChoiceSelect id={`feud-p-${c.key}`} value={form[c.key]} onChange={set(c.key)} choices={options[c.choices]} />}
         </div>
       ))}
       <div className="flex-[3_1_240px] min-w-0">
@@ -755,6 +763,59 @@ function FlagToggle({ field, guild, player, onChange }) {
   );
 }
 
+// Several choices from one list: a button showing what's picked, opening a
+// list of ticks. Kept in the list's order. `inline` opens the list in place
+// rather than floating it, for the player table, whose sideways scroll would
+// clip a floating list. A value no longer on the list still shows, ticked.
+function MultiChoice({ id, value = [], onChange, choices = [], className = FIELD, inline = false }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+
+  const all = [...choices, ...value.filter((v) => !choices.includes(v))];
+  const toggle = (c) => {
+    const next = new Set(value.includes(c) ? value.filter((v) => v !== c) : [...value, c]);
+    onChange(all.filter((x) => next.has(x)));
+  };
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button" id={id} aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className={`${className} flex items-center justify-between gap-2 text-left`}
+      >
+        <span className={`truncate ${value.length ? '' : 'text-ash'}`}>
+          {value.length ? value.join(', ') : choices.length ? '—' : 'No choices set yet'}
+        </span>
+        <ChevronDown className={`w-4 h-4 shrink-0 text-ash transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className={`${inline ? 'mt-1' : 'absolute z-30 mt-1 min-w-full w-max max-w-[18rem] shadow-lg'} bg-hall border border-line rounded-lg p-1`}>
+          {all.length === 0 && <p className="px-3 py-2 text-sm text-ash">No choices set yet.</p>}
+          {all.map((c) => (
+            <label key={c} className="flex items-center gap-2 px-2.5 py-2 rounded-md text-sm text-bone hover:bg-panelup cursor-pointer">
+              <input type="checkbox" checked={value.includes(c)} onChange={() => toggle(c)}
+                className="w-4 h-4 accent-[rgb(var(--color-brass))] cursor-pointer" />
+              <span className="break-words">{c}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── ONE PLAYER ROW ──────────────────────────────────────────────────────────
 // Anyone can edit or remove anyone's entry; the row says who added it.
 function PlayerRow({ guild, player, options, parties, linking, picked, onPick, onChange, onRemove }) {
@@ -764,7 +825,7 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
   const [saving, setSaving] = useState(false);
 
   const start = () => {
-    setForm(Object.fromEntries(Object.keys(BLANK_PLAYER).map((k) => [k, player[k] || ''])));
+    setForm(Object.fromEntries(Object.keys(BLANK_PLAYER).map((k) => [k, fromPlayer(player, k)])));
     setError('');
     setEditing(true);
   };
@@ -774,7 +835,7 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
     e?.preventDefault();
     // Only what changed: someone else may have filled in another column since
     // this row was opened, and that shouldn't be written back over.
-    const changes = Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== (player[k] || '')));
+    const changes = Object.fromEntries(Object.entries(form).filter(([k, v]) => !sameValue(v, player[k])));
     if (!Object.keys(changes).length) { setEditing(false); return; }
     setSaving(true);
     setError('');
@@ -807,8 +868,13 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
         {DROPDOWNS.map((c) => (
           <td key={c.key} className={editCell}>
             <label className="sr-only" htmlFor={`feud-edit-${c.key}-${player.id}`}>{c.label}</label>
-            <ChoiceSelect id={`feud-edit-${c.key}-${player.id}`} value={form[c.key]} onChange={set(c.key)}
-              choices={options[c.choices]} className={compact} />
+            {c.multi ? (
+              <MultiChoice id={`feud-edit-${c.key}-${player.id}`} value={form[c.key]} onChange={set(c.key)}
+                choices={options[c.choices]} className={compact} inline />
+            ) : (
+              <ChoiceSelect id={`feud-edit-${c.key}-${player.id}`} value={form[c.key]} onChange={set(c.key)}
+                choices={options[c.choices]} className={compact} />
+            )}
           </td>
         ))}
         <td className={editCell}>
@@ -859,7 +925,15 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
       </td>
       <td className={cell}>{pill(player.class)}</td>
       <td className={cell}>{pill(player.swap_class)}</td>
-      <td className={`${cell} text-bone/90 break-words`}>{player.meta_item || blank}</td>
+      <td className={cell}>
+        {player.meta_items?.length ? (
+          <div className="flex flex-wrap gap-1">
+            {player.meta_items.map((m) => (
+              <span key={m} className="inline-block px-2 py-0.5 rounded-full bg-panelup border border-line text-xs font-semibold text-bone">{m}</span>
+            ))}
+          </div>
+        ) : blank}
+      </td>
       <td className={`${cell} text-bone/90 break-words`}>{player.party_type || blank}</td>
       <td className={`${cell} text-bone/90 leading-relaxed break-words whitespace-pre-line`}>
         {player.notes || blank}
