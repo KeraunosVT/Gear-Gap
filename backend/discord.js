@@ -187,20 +187,27 @@ async function postToChannel(channelId, payload) {
   );
 }
 
-// Post an image file to the configured roster channel.
-async function postImage(buffer, filename, content) {
+// Post an image file to a channel, with `payload` (e.g. { content }) as the
+// message it's attached to.
+async function postImageToChannel(channelId, buffer, filename, contentType = 'image/png', payload = null) {
   if (!botConfigured) throw new Error('Discord bot is not configured.');
-  const channel = rosterChannelId();
-  if (!channel) throw new Error('No roster channel is set — pick one in Guild Settings.');
+  if (!channelId) throw new Error('Pick a channel to post to.');
   const FormData = require('form-data');
   const form = new FormData();
-  form.append('file', buffer, { filename: filename || 'roster.png', contentType: 'image/png' });
-  if (content) form.append('payload_json', JSON.stringify({ content }));
+  form.append('file', buffer, { filename: filename || 'image.png', contentType });
+  if (payload) form.append('payload_json', JSON.stringify(payload));
   await axios.post(
-    `${API}/channels/${channel}/messages`,
+    `${API}/channels/${channelId}/messages`,
     form,
     { headers: { ...authHeaders(), ...form.getHeaders() } }
   );
+}
+
+// Post an image file to the configured roster channel.
+async function postImage(buffer, filename, content) {
+  const channel = rosterChannelId();
+  if (botConfigured && !channel) throw new Error('No roster channel is set — pick one in Guild Settings.');
+  await postImageToChannel(channel, buffer, filename || 'roster.png', 'image/png', content ? { content } : null);
 }
 
 // Every role in the guild, for the permissions page to grant against. Cached on
@@ -246,5 +253,5 @@ function invalidateCaches() {
 }
 
 module.exports = {
-  listMembers, listRoles, fetchMember, fetchRoleGrants, postEmbed, postImage, postToChannel, botConfigured, invalidateCaches,
+  listMembers, listRoles, fetchMember, fetchRoleGrants, postEmbed, postImage, postImageToChannel, postToChannel, botConfigured, invalidateCaches,
 };
