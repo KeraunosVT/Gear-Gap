@@ -12,6 +12,7 @@ import Toast from '../components/ui/Toast';
 import { useFlash } from '../components/ui/useFlash';
 import ScoutPostModal from '../components/ScoutPostModal';
 import { useSort } from '../components/ui/Table';
+import { diffRoster } from '../rosterDiff';
 
 // ── FEUDS ───────────────────────────────────────────────────────────────────
 // The enemy guilds we keep notes on, written by the guild itself
@@ -21,8 +22,9 @@ import { useSort } from '../components/ui/Table';
 // remove anyone's, write the guild's shared notes, and link players who
 // usually play together into parties. A player can be in more than one party.
 //
-// Players can also be added in bulk: a screenshot of their member list is read
-// for names, which the member checks over before adding.
+// The roster can also be updated from screenshots of their member list: new
+// names are added and players no longer in it removed, after the member has
+// checked both lists.
 //
 // /war-record/feuds opens the first guild A–Z; /war-record/feuds/:guildId
 // opens that one, which is what the Discord post links to.
@@ -352,8 +354,8 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
             </span>
           </div>
           <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<ImageUp className="w-3.5 h-3.5" />}
-            onClick={() => setImporting(true)} title="Read player names from a screenshot of their guild's member list">
-            Add from screenshot
+            onClick={() => setImporting(true)} title="Read their member list from screenshots: add new names, remove players who've left">
+            Update from screenshots
           </Button>
         </div>
 
@@ -361,7 +363,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
 
         {guild.players.length === 0 ? (
           <div className="border border-line rounded-lg px-4 py-8 text-center text-sm text-ash">
-            No players logged for this guild yet. Add the first one above, or read a screenshot of their member list.
+            No players logged for this guild yet. Add the first one above, or update from screenshots of their member list.
           </div>
         ) : (
           <div className="overflow-x-auto border border-line rounded-lg">
@@ -392,12 +394,13 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
       {importing && (
         <ImportNamesModal
           guild={guild} options={options} onClose={() => setImporting(false)}
-          onAdded={(res) => {
+          onDone={(res) => {
             setImporting(false);
             onChange(res.guild);
-            const n = res.added.length;
-            const skipped = res.skipped.length;
-            flash(`Added ${n} player${n === 1 ? '' : 's'}.${skipped ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already logged.` : ''}`);
+            const count = (n) => `${n} player${n === 1 ? '' : 's'}`;
+            const gone = res.removed_parties || [];
+            flash(`Added ${count(res.added.length)}, removed ${count(res.removed.length)}.${
+              gone.length ? ` ${gone.join(', ')} had nobody else left, so ${gone.length === 1 ? 'it was' : 'they were'} unlinked.` : ''}`);
           }}
         />
       )}
@@ -1117,25 +1120,30 @@ function RemovePlayerModal({ guild, player, parties, onClose, onRemoved }) {
   );
 }
 
-// ── ADD FROM A SCREENSHOT ───────────────────────────────────────────────────
+// ── UPDATE THE ROSTER FROM SCREENSHOTS ──────────────────────────────────────
 // Pick, drop or paste screenshots of their member list; the server reads the
-// names (backend/feuds.js) and nothing is saved until the member has checked
-// them. Names already on the guild start unticked. A class can be set here or
-// later. More screenshots can be read into the same list before adding.
+// names (backend/feuds.js), and ../rosterDiff.js compares them with the
+// players on file: new names to add, players no longer in the list to remove,
+// everyone else kept as they are (notes and ticks included). A name the
+// reader got slightly wrong keeps the player it belongs to. Nothing changes
+// until the member has checked both lists and applied them. More screenshots
+// can be read in before applying: every page of a long member list, so
+// nobody on a page not read is taken for gone.
 const MAX_SCAN_IMAGES = 7;
-let rowSeq = 0;
 
-function ImportNamesModal({ guild, options, onClose, onAdded }) {
+function ImportNamesModal({ guild, options, onClose, onDone }) {
   const [files, setFiles] = useState([]);
-  const [rows, setRows] = useState([]);
+  const [read, setRead] = useState([]);
+  // Changes to a name to add, by the name as read: { name, class, skip }.
+  const [edits, setEdits] = useState({});
+  // Players to remove that the member chose to keep.
+  const [keep, setKeep] = useState(() => new Set());
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
-  const inputRef = useRef(null);
 
-  const logged = useMemo(() => new Set(guild.players.map((p) => p.name.toLowerCase())), [guild.players]);
-  const isLogged = (name) => logged.has(name.trim().toLowerCase());
+  const diff = useMemo(() => diffRoster(read, guild.players), [read, guild.players]);
 
   const addFiles = useCallback((list) => {
     const images = [...(list || [])].filter((f) => f.type?.startsWith('image/'));
@@ -1155,7 +1163,7 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
     return () => window.removeEventListener('paste', onPaste);
   }, [addFiles]);
 
-  const read = async () => {
+  const readNames = async () => {
     if (!files.length) { setError('Add a screenshot first.'); return; }
     setReading(true);
     setError('');
@@ -1168,12 +1176,10 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
         setError('No names found. Try a screenshot cropped to the member list.');
         return;
       }
-      // Into the list below, leaving out any name already in it.
-      setRows((cur) => {
-        const have = new Set(cur.map((r) => r.name.trim().toLowerCase()));
-        const fresh = names.filter((n) => !have.has(n.toLowerCase()))
-          .map((n) => ({ key: ++rowSeq, name: n, class: '', pick: !isLogged(n) }));
-        return [...cur, ...fresh];
+      // Added to what's been read so far, each name once.
+      setRead((cur) => {
+        const have = new Set(cur.map((n) => n.toLowerCase()));
+        return [...cur, ...names.filter((n) => !have.has(n.toLowerCase()))];
       });
       setFiles([]);
     } catch (err) {
@@ -1183,34 +1189,50 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
     }
   };
 
-  const update = (key, patch) => setRows((cur) => cur.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  const chosen = rows.filter((r) => r.pick && r.name.trim());
-  const newOnes = rows.filter((r) => !isLogged(r.name));
+  const edit = (n, patch) => setEdits((cur) => ({ ...cur, [n]: { ...cur[n], ...patch } }));
+  const toggleKeep = (id) => setKeep((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
-  const add = async () => {
-    if (!chosen.length) { setError('Tick at least one name to add.'); return; }
+  const adds = diff.add
+    .map((n) => ({ read: n, name: edits[n]?.name ?? n, class: edits[n]?.class ?? '', skip: Boolean(edits[n]?.skip) }));
+  const toAdd = adds.filter((a) => !a.skip && a.name.trim());
+  const toRemove = diff.remove.filter((p) => !keep.has(p.id));
+  // Most of the roster leaving at once is far more likely a page of the
+  // member list not read than a real exodus.
+  const manyGone = toRemove.length >= 5 && toRemove.length > guild.players.length / 4;
+
+  const apply = async () => {
+    if (!toAdd.length && !toRemove.length) return;
     setSaving(true);
     setError('');
     try {
-      const res = await axios.post(`/api/feuds/${guild.id}/players/bulk`, {
-        players: chosen.map((r) => ({ name: r.name, class: r.class })),
+      const res = await axios.post(`/api/feuds/${guild.id}/players/sync`, {
+        add: toAdd.map((a) => ({ name: a.name, class: a.class })),
+        remove: toRemove.map((p) => p.id),
       });
-      onAdded(res.data);
+      onDone(res.data);
     } catch (err) {
-      setError(errText(err, "Couldn't add those players."));
+      setError(errText(err, "Couldn't update the roster."));
     } finally {
       setSaving(false);
     }
   };
 
   const compact = 'w-full bg-hall border border-line rounded-lg px-2 py-1.5 text-sm text-bone focus:outline-none focus:border-brass';
+  const tick = 'w-[18px] h-[18px] accent-[rgb(var(--color-brass))] cursor-pointer';
+  const th = 'px-2 py-2 text-[11px] font-semibold tracking-[0.12em] uppercase text-ash text-left';
+  const tags = (p) => [p.include && 'Included', p.priority && 'Priority', p.caller && 'Caller', p.notes && 'Has notes'].filter(Boolean);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
   return (
     <Modal onClose={onClose} maxWidth="max-w-3xl" scrollable>
-      <h2 className="font-display text-xl text-bone tracking-[0.06em] mb-1">Add players from a screenshot</h2>
+      <h2 className="font-display text-xl text-bone tracking-[0.06em] mb-1">Update the roster from screenshots</h2>
       <p className="text-ash text-sm mb-5">
-        Screenshot {guild.name}&apos;s member list in game, then add it here. Check the names it reads before adding them —
-        nothing is saved until you do.
+        Screenshot {guild.name}&apos;s whole member list in game (every page) and add it here. New names are added and anyone
+        no longer in the list is removed; everyone else keeps their notes and ticks. Nothing changes until you apply it.
       </p>
 
       <div
@@ -1220,13 +1242,13 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
         className={`rounded-lg border border-dashed p-4 text-center transition-colors ${dragging ? 'border-brass bg-panelup' : 'border-line bg-hall'}`}
       >
         <input
-          ref={inputRef} type="file" accept="image/*" multiple className="sr-only" id="feud-scan-files"
+          type="file" accept="image/*" multiple className="sr-only" id="feud-scan-files"
           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
         />
         <p className="text-sm text-bone/90 mb-3">
           Drop screenshots here, paste one with Ctrl+V, or{' '}
           <label htmlFor="feud-scan-files" className="text-brassbright underline cursor-pointer">choose files</label>.
-          <span className="block text-xs text-ash mt-1">Up to {MAX_SCAN_IMAGES} at a time. Crop to the list if you can.</span>
+          <span className="block text-xs text-ash mt-1">Up to {MAX_SCAN_IMAGES} at a time; read more before applying if the list is longer.</span>
         </p>
         {files.length > 0 && (
           <ul className="flex flex-wrap justify-center gap-2 mb-3">
@@ -1241,64 +1263,112 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
             ))}
           </ul>
         )}
-        <Button size="sm" disabled={reading || !files.length} onClick={read}
+        <Button size="sm" disabled={reading || !files.length} onClick={readNames}
           icon={reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageUp className="w-4 h-4" />}>
-          {reading ? 'Reading names…' : rows.length ? 'Read these too' : 'Read names'}
+          {reading ? 'Reading names…' : read.length ? 'Read these too' : 'Read names'}
         </Button>
       </div>
 
-      {rows.length > 0 && (
-        <div className="mt-5 space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <p className="text-sm text-bone">
-              {rows.length} name{rows.length === 1 ? '' : 's'} read · <strong>{chosen.length} ticked</strong>
-            </p>
-            <div className="flex gap-3 text-xs">
-              <button type="button" className="text-brassbright hover:underline"
-                onClick={() => setRows((cur) => cur.map((r) => ({ ...r, pick: !isLogged(r.name) })))}>
-                Tick new ({newOnes.length})
-              </button>
-              <button type="button" className="text-ash hover:text-bone hover:underline"
-                onClick={() => setRows((cur) => cur.map((r) => ({ ...r, pick: false })))}>
-                Untick all
-              </button>
+      {read.length > 0 && (
+        <div className="mt-5 space-y-5">
+          <p className="text-sm text-bone">
+            {plural(read.length, 'name')} read · <strong>{toAdd.length} to add</strong> · <strong>{toRemove.length} to remove</strong>
+            {' · '}{diff.kept.length} unchanged
+          </p>
+
+          {manyGone && (
+            <div className="rounded-lg border border-oxblood/60 bg-oxblood/10 px-4 py-3 text-sm text-bone">
+              That would remove {toRemove.length} of their {guild.players.length} players. If their member list has more pages,
+              read those screenshots too before applying, or untick the players who are still there.
             </div>
-          </div>
-          <div className="border border-line rounded-lg overflow-hidden">
-            <table className="w-full text-sm border-collapse">
-              <thead>
-                <tr className="bg-panelup text-left text-[11px] font-semibold tracking-[0.12em] uppercase text-ash">
-                  <th scope="col" className="w-10 pl-3 py-2"><span className="sr-only">Add</span></th>
-                  <th scope="col" className="px-2 py-2">Name</th>
-                  <th scope="col" className="px-2 py-2 w-[38%]">Class <span className="normal-case tracking-normal font-normal">(optional)</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const already = isLogged(r.name);
-                  return (
-                    <tr key={r.key} className={`border-t border-line ${r.pick ? '' : 'opacity-60'}`}>
-                      <td className="pl-3 py-1.5 align-middle">
-                        <input type="checkbox" checked={r.pick} onChange={() => update(r.key, { pick: !r.pick })}
-                          aria-label={`Add ${r.name}`} className="w-[18px] h-[18px] accent-[rgb(var(--color-brass))] cursor-pointer" />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <label className="sr-only" htmlFor={`feud-scan-name-${r.key}`}>Name</label>
-                        <input id={`feud-scan-name-${r.key}`} value={r.name} maxLength={40} className={compact}
-                          onChange={(e) => update(r.key, { name: e.target.value })} />
-                        {already && <p className="text-xs text-ash mt-0.5">Already logged — adding it again is skipped.</p>}
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <label className="sr-only" htmlFor={`feud-scan-class-${r.key}`}>Class</label>
-                        <ChoiceSelect id={`feud-scan-class-${r.key}`} value={r.class} onChange={(v) => update(r.key, { class: v })}
-                          choices={options.classes} className={compact} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          )}
+
+          <section className="space-y-2">
+            <h3 className={EYEBROW}>New: to add ({adds.length})</h3>
+            {adds.length === 0 ? (
+              <p className="text-sm text-ash">Nobody new.</p>
+            ) : (
+              <div className="border border-line rounded-lg overflow-hidden">
+                <table className="w-full text-sm border-collapse">
+                  <thead><tr className="bg-panelup">
+                    <th scope="col" className={`${th} w-10 pl-3`}><span className="sr-only">Add</span></th>
+                    <th scope="col" className={th}>Name</th>
+                    <th scope="col" className={`${th} w-[38%]`}>Class <span className="normal-case tracking-normal font-normal">(optional)</span></th>
+                  </tr></thead>
+                  <tbody>
+                    {adds.map((a) => (
+                      <tr key={a.read} className={`border-t border-line ${a.skip ? 'opacity-60' : ''}`}>
+                        <td className="pl-3 py-1.5 align-middle">
+                          <input type="checkbox" checked={!a.skip} onChange={() => edit(a.read, { skip: !a.skip })}
+                            aria-label={`Add ${a.name}`} className={tick} />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`feud-scan-name-${a.read}`}>Name</label>
+                          <input id={`feud-scan-name-${a.read}`} value={a.name} maxLength={40} className={compact}
+                            onChange={(e) => edit(a.read, { name: e.target.value })} />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`feud-scan-class-${a.read}`}>Class</label>
+                          <ChoiceSelect id={`feud-scan-class-${a.read}`} value={a.class} onChange={(v) => edit(a.read, { class: v })}
+                            choices={options.classes} className={compact} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-2">
+            <h3 className={EYEBROW}>Not in the screenshots: to remove ({diff.remove.length})</h3>
+            {diff.remove.length === 0 ? (
+              <p className="text-sm text-ash">Everyone on file is still in their member list.</p>
+            ) : (
+              <div className="border border-line rounded-lg overflow-hidden">
+                <table className="w-full text-sm border-collapse">
+                  <thead><tr className="bg-panelup">
+                    <th scope="col" className={`${th} w-10 pl-3`}><span className="sr-only">Remove</span></th>
+                    <th scope="col" className={th}>Name</th>
+                    <th scope="col" className={th}>Class</th>
+                    <th scope="col" className={th}>On file</th>
+                  </tr></thead>
+                  <tbody>
+                    {diff.remove.map((p) => {
+                      const going = !keep.has(p.id);
+                      return (
+                        <tr key={p.id} className={`border-t border-line ${going ? '' : 'opacity-60'}`}>
+                          <td className="pl-3 py-2 align-middle">
+                            <input type="checkbox" checked={going} onChange={() => toggleKeep(p.id)}
+                              aria-label={`Remove ${p.name}`} className={tick} />
+                          </td>
+                          <td className="px-2 py-2 font-semibold text-bone">{p.name}</td>
+                          <td className="px-2 py-2 text-bone/90">{[p.class, p.swap_class].filter(Boolean).join(' / ') || '—'}</td>
+                          <td className="px-2 py-2 text-xs text-ash">{tags(p).join(' · ') || '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {diff.kept.length > 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-ash hover:text-bone">
+                Unchanged ({diff.kept.length}){diff.kept.some((k) => k.readAs) ? ', some matched to a close name' : ''}
+              </summary>
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {diff.kept.map((k) => (
+                  <li key={k.player.id} className="px-2.5 py-1 rounded-full bg-panelup border border-line text-xs text-bone">
+                    {k.player.name}
+                    {k.readAs && <span className="text-ash"> · read as {k.readAs}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
 
@@ -1306,10 +1376,10 @@ function ImportNamesModal({ guild, options, onClose, onAdded }) {
 
       <div className="flex justify-end gap-3 mt-6">
         <Button type="button" variant="neutral" size="none" className="px-4 py-2" onClick={onClose}>Cancel</Button>
-        {rows.length > 0 && (
-          <Button type="button" size="none" className="px-5 py-2" disabled={saving || !chosen.length} onClick={add}
-            icon={saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}>
-            Add {chosen.length} player{chosen.length === 1 ? '' : 's'}
+        {read.length > 0 && (
+          <Button type="button" size="none" className="px-5 py-2" disabled={saving || (!toAdd.length && !toRemove.length)} onClick={apply}
+            icon={saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}>
+            {!toAdd.length && !toRemove.length ? 'No changes' : `Add ${toAdd.length}, remove ${toRemove.length}`}
           </Button>
         )}
       </div>
