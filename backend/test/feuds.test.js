@@ -222,7 +222,7 @@ describe('players — any member', () => {
       assert.match(res.body.error, /Only officers/);
     }
     assert.equal((await addPlayer(g.id, { name: 'Two', priority: true }, MEMBER_B)).status, 403);
-    const bulk = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'Three', include: true }] }, MEMBER_B);
+    const bulk = await call('POST', `/api/feuds/${g.id}/players/sync`, { add: [{ name: 'Three', include: true }] }, MEMBER_B);
     assert.equal(bulk.status, 403);
     assert.deepEqual(db.tables.feud_players.map((p) => [p.name, p.include, p.priority, p.notes]), [['One', false, false, '']], 'nothing changed');
   });
@@ -240,7 +240,7 @@ describe('players — any member', () => {
 
   test('players added in bulk are off include and priority unless an officer sends them ticked', async () => {
     const g = await addGuild();
-    const res = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One', include: true }, { name: 'Two' }] }, OFFICER);
+    const res = await call('POST', `/api/feuds/${g.id}/players/sync`, { add: [{ name: 'One', include: true }, { name: 'Two' }] }, OFFICER);
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.guild.players.map((p) => [p.include, p.priority]), [[true, false], [false, false]]);
   });
@@ -410,32 +410,73 @@ describe('guild notes', () => {
   });
 });
 
-describe('adding many at once — the screenshot import', () => {
-  const bulk = (guildId, players, user = MEMBER_B) => call('POST', `/api/feuds/${guildId}/players/bulk`, { players }, user);
+describe('syncing the roster — the screenshot import', () => {
+  const sync = (guildId, add = [], remove = [], user = MEMBER_B) => call('POST', `/api/feuds/${guildId}/players/sync`, { add, remove }, user);
+  const names = (guild) => guild.players.map((p) => p.name);
 
   test('adds every new name, skipping ones already on the guild or twice in the list', async () => {
     const g = await addGuild();
     await addPlayer(g.id, { name: 'Alpha', class: 'Scout' });
-    const res = await bulk(g.id, [{ name: 'alpha' }, { name: 'Bravo', class: 'templar' }, { name: 'Charlie' }, { name: 'BRAVO' }], MEMBER_C);
+    const res = await sync(g.id, [{ name: 'alpha' }, { name: 'Bravo', class: 'templar' }, { name: 'Charlie' }, { name: 'BRAVO' }], [], MEMBER_C);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body.added, ['Bravo', 'Charlie']);
     assert.deepEqual(res.body.skipped, ['alpha', 'BRAVO']);
+    assert.deepEqual(res.body.removed, []);
     assert.deepEqual(res.body.guild.players.map((p) => [p.name, p.class]), [['Alpha', 'Scout'], ['Bravo', 'Templar'], ['Charlie', null]]);
     assert.equal(playerNamed(res.body.guild, 'Charlie').created_by_name, 'Member C');
   });
 
-  test('one bad entry refuses the lot; an empty or oversized list is refused', async () => {
+  test('removes the players sent, adds the rest, and leaves everyone else as they were', async () => {
     const g = await addGuild();
-    assert.equal((await bulk(g.id, [{ name: 'Alpha' }, { name: 'Bravo', class: 'Wizard' }])).status, 400);
-    assert.equal((await bulk(g.id, [{ name: 'Alpha' }, { name: '  ' }])).status, 400);
-    assert.equal((await bulk(g.id, [])).status, 400);
+    await addPlayer(g.id, { name: 'Stays', class: 'Scout', notes: 'Keep me' });
+    await addPlayer(g.id, { name: 'Left1' });
+    const { body } = await addPlayer(g.id, { name: 'Left2' });
+    const ids = Object.fromEntries(body.guild.players.map((p) => [p.name, p.id]));
+    const res = await sync(g.id, [{ name: 'Joined' }], [ids.Left1, ids.Left2]);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual([res.body.added, res.body.removed], [['Joined'], ['Left1', 'Left2']]);
+    assert.deepEqual(names(res.body.guild), ['Joined', 'Stays']);
+    assert.equal(playerNamed(res.body.guild, 'Stays').notes, 'Keep me');
+  });
+
+  test('a removal can be the whole change; a party left with one person goes too', async () => {
+    const g = await addGuild();
+    await addPlayer(g.id, { name: 'One' });
+    await addPlayer(g.id, { name: 'Two' });
+    const { body } = await addPlayer(g.id, { name: 'Three' });
+    const ids = Object.fromEntries(body.guild.players.map((p) => [p.name, p.id]));
+    await call('POST', `/api/feuds/${g.id}/parties`, { name: 'Pair', player_ids: [ids.One, ids.Two] });
+    await call('POST', `/api/feuds/${g.id}/parties`, { name: 'Trio', player_ids: [ids.One, ids.Two, ids.Three] });
+    const res = await sync(g.id, [], [ids.One]);
+    assert.deepEqual(res.body.removed_parties, ['Pair']);
+    assert.deepEqual(res.body.guild.parties.map((p) => [p.name, p.player_ids.length]), [['Trio', 2]]);
+  });
+
+  test('ids that are not on this guild are ignored; a name being removed can be added back', async () => {
+    const a = await addGuild('Iron Covenant');
+    const b = await addGuild('Ashen Pact');
+    const other = (await addPlayer(b.id, { name: 'Elsewhere' })).body.guild.players[0].id;
+    const { body } = await addPlayer(a.id, { name: 'Kael', class: 'Scout' });
+    const res = await sync(a.id, [{ name: 'kael' }], [body.guild.players[0].id, other, 'not-an-id']);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual([res.body.removed, res.body.added], [['Kael'], ['kael']]);
+    assert.equal(db.tables.feud_players.filter((p) => p.guild_id === b.id).length, 1, 'the other guild is untouched');
+  });
+
+  test('one bad addition changes nothing, removals included; empty or oversized is refused', async () => {
+    const g = await addGuild();
+    const { body } = await addPlayer(g.id, { name: 'Left' });
+    const id = body.guild.players[0].id;
+    assert.equal((await sync(g.id, [{ name: 'Alpha' }, { name: 'Bravo', class: 'Wizard' }], [id])).status, 400);
+    assert.equal((await sync(g.id, [{ name: 'Alpha' }, { name: '  ' }], [id])).status, 400);
+    assert.deepEqual(db.tables.feud_players.map((p) => p.name), ['Left'], 'nothing removed or added');
+    assert.equal((await sync(g.id, [], [])).status, 400);
     const many = Array.from({ length: MAX_BULK_PLAYERS + 1 }, (_, i) => ({ name: `P${i}` }));
-    assert.equal((await bulk(g.id, many)).status, 400);
-    assert.equal(db.tables.feud_players.length, 0);
+    assert.equal((await sync(g.id, many)).status, 400);
   });
 
   test('a guild that is gone is a 404', async () => {
-    assert.equal((await bulk(crypto.randomUUID(), [{ name: 'Alpha' }])).status, 404);
+    assert.equal((await sync(crypto.randomUUID(), [{ name: 'Alpha' }])).status, 404);
   });
 });
 
@@ -612,13 +653,13 @@ describe('the audit log', () => {
     assert.deepEqual(e.body.about, { guild: 'Iron Covenant', player: 'Alpha', unlinked_parties: [] }, 'named though now gone');
   });
 
-  test('notes, parties and bulk adds are logged with what they touched', async () => {
+  test('notes, parties and roster syncs are logged with what they touched', async () => {
     const g = await addGuild();
     await call('PUT', `/api/feuds/${g.id}/notes`, { notes: 'Heavy ranged.', base_updated_at: null });
     assert.deepEqual((await last(2)).body.about, { guild: 'Iron Covenant', what: 'guild notes' });
 
-    const bulk = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One' }, { name: 'Two' }] });
-    assert.deepEqual((await last(3)).body.about, { guild: 'Iron Covenant', added: ['One', 'Two'], skipped: [] });
+    const bulk = await call('POST', `/api/feuds/${g.id}/players/sync`, { add: [{ name: 'One' }, { name: 'Two' }] });
+    assert.deepEqual((await last(3)).body.about, { guild: 'Iron Covenant', added: ['One', 'Two'], removed: [], skipped: [], unlinked_parties: [] });
 
     const ids = bulk.body.guild.players.map((p) => p.id);
     const linked = await call('POST', `/api/feuds/${g.id}/parties`, { name: 'Pair', player_ids: ids });

@@ -17,9 +17,10 @@
 // Include and Priority are officers' calls ('attendance'): the member routes
 // refuse them from anyone else. Caller is anyone's. The class dropdowns use the class list
 // below; Meta Item and Party Type use feud_choices, lists officers edit on the
-// page (setChoices, behind 'attendance' in ./admin/feuds.js). Players
-// can also be added in bulk, from names read off a screenshot of the guild's
-// member list; those start with only a name.
+// page (setChoices, behind 'attendance' in ./admin/feuds.js). The roster can
+// also be synced from screenshots of the guild's member list (syncPlayers):
+// names not on file are added, with only a name, and players no longer in
+// the list are removed.
 //
 // This file is the rules and the data layer (createFeuds) plus the member
 // routes (createFeudsRouter), mounted at /api/feuds by server.js. The Discord
@@ -43,6 +44,9 @@ const MAX_PARTY = 20;
 // One member list screenshot holds a few dozen names; a few screenshots cover
 // a big guild. The cap only stops one request from writing hundreds of rows.
 const MAX_BULK_PLAYERS = 150;
+// A sync can take out at most this many players at once: a whole roster, but
+// not an unbounded list of ids.
+const MAX_SYNC_REMOVE = 300;
 const MAX_SCAN_IMAGES = 7;
 const MAX_SCAN_BYTES = 15 * 1024 * 1024;
 
@@ -416,25 +420,43 @@ function createFeuds(supabase) {
     return getGuild(guild.id);
   }
 
-  // Many at once, as the screenshot import sends them. A name already on the
-  // guild, or twice in the list, is skipped rather than failing the lot; the
-  // answer says which were added and which were skipped.
-  async function addPlayers(guildId, list, user) {
+  // The screenshot import's changes, in one call: add the names it found that
+  // aren't on the guild, and remove the players who weren't in the
+  // screenshots (they've left). `remove` is player ids; one no longer on the
+  // guild is ignored. A name to add that's already on the guild (and staying)
+  // is skipped. Every addition is checked before anything changes, so a bad
+  // one changes nothing. Removing works as removePlayer does: a party left
+  // with one person goes too.
+  async function syncPlayers(guildId, { add, remove } = {}, user) {
     const guild = await getGuild(guildId);
-    const items = Array.isArray(list) ? list : [];
-    if (!items.length) throw httpError(400, 'Tick at least one name to add.');
-    if (items.length > MAX_BULK_PLAYERS) throw httpError(400, `Add at most ${MAX_BULK_PLAYERS} players at a time.`);
+    const adds = Array.isArray(add) ? add : [];
+    const removeIds = new Set((Array.isArray(remove) ? remove : []).map(String));
+    if (!adds.length && !removeIds.size) throw httpError(400, 'Nothing to change: tick a name to add or a player to remove.');
+    if (adds.length > MAX_BULK_PLAYERS) throw httpError(400, `Add at most ${MAX_BULK_PLAYERS} players at a time.`);
+    if (removeIds.size > MAX_SYNC_REMOVE) throw httpError(400, `Remove at most ${MAX_SYNC_REMOVE} players at a time.`);
 
+    const gone = guild.players.filter((pl) => removeIds.has(pl.id));
+    const goneIds = new Set(gone.map((pl) => pl.id));
     const lookups = await choiceLookups();
-    const taken = new Set(guild.players.map((p) => p.name.toLowerCase()));
+    const officer = isOfficer(user);
+    const taken = new Set(guild.players.filter((pl) => !goneIds.has(pl.id)).map((pl) => pl.name.toLowerCase()));
     const rows = [];
     const skipped = [];
-    for (const item of items) {
-      const fields = playerFields(item || {}, { lookups, officer: isOfficer(user) });
+    for (const item of adds) {
+      const fields = playerFields(item || {}, { lookups, officer });
       const key = fields.name.toLowerCase();
       if (taken.has(key)) { skipped.push(fields.name); continue; }
       taken.add(key);
       rows.push(fields);
+    }
+
+    let removedParties = [];
+    if (gone.length) {
+      check(await supabase.from('feud_players').delete().in('id', [...goneIds]).eq('guild_id', guild.id));
+      const parties = await partiesWithMembers(guild.id);
+      const broken = parties.filter((pt) => pt.player_ids.length < MIN_PARTY);
+      if (broken.length) check(await supabase.from('feud_parties').delete().in('id', broken.map((pt) => pt.id)));
+      removedParties = broken.map((pt) => pt.name);
     }
 
     if (rows.length) {
@@ -446,12 +468,20 @@ function createFeuds(supabase) {
         updated_by: by.id, updated_by_name: by.name, updated_at: now,
       })));
       // Someone added one of these names between the read and the insert. The
-      // insert is all or nothing, so nothing went in.
-      if (isUniqueViolation(error)) throw httpError(409, 'Someone added one of those names just now. Read the screenshot again and retry.');
+      // insert is all or nothing, so none of the additions went in.
+      if (isUniqueViolation(error)) {
+        throw httpError(409, `Someone added one of those names just now${gone.length ? ' (the removals went through)' : ''}. Read the screenshot again and retry.`);
+      }
       if (error?.code === '23503') throw httpError(404, 'That guild is no longer on the page.');
       if (error) throw error;
     }
-    return { guild: await getGuild(guild.id), added: rows.map((r) => r.name), skipped };
+    return {
+      guild: await getGuild(guild.id),
+      added: rows.map((r) => r.name),
+      removed: gone.map((pl) => pl.name),
+      skipped,
+      removed_parties: removedParties,
+    };
   }
 
   async function updatePlayer(guildId, playerId, input, user) {
@@ -540,13 +570,13 @@ function createFeuds(supabase) {
     getOptions, setChoices,
     listGuilds, getGuild, findGuildByName,
     addGuild, renameGuild, removeGuild,
-    setGuildNotes, addPlayer, addPlayers, updatePlayer, removePlayer, addParty, removeParty,
+    setGuildNotes, addPlayer, syncPlayers, updatePlayer, removePlayer, addParty, removeParty,
   };
 }
 
 // ── READING NAMES OFF A SCREENSHOT ──────────────────────────────────────────
 // Reads only. The page shows what was read; the member fixes typos, unticks
-// anything wrong and then adds the rest through addPlayers.
+// anything wrong, and applies the difference through syncPlayers.
 const NAMES_PROMPT = `These are screenshots from the game Throne and Liberty showing a guild's
 member list (or a similar list of player characters, such as a party, raid or
 scoreboard).
@@ -663,9 +693,10 @@ function createFeudsRouter(feuds, { scanLimiter = null, readNames = readNamesFro
     res.json({ guild });
   }));
 
-  router.post('/:id/players/bulk', route("Couldn't add those players.", async (req, res) => {
-    const out = await feuds.addPlayers(req.params.id, req.body?.players, req.user);
-    about(res, out.guild, { added: out.added, skipped: out.skipped });
+  // The screenshot import: { add: [{ name, class? }], remove: [player id] }.
+  router.post('/:id/players/sync', route("Couldn't update the roster.", async (req, res) => {
+    const out = await feuds.syncPlayers(req.params.id, req.body || {}, req.user);
+    about(res, out.guild, { added: out.added, removed: out.removed, skipped: out.skipped, unlinked_parties: out.removed_parties });
     res.json(out);
   }));
 
@@ -735,6 +766,6 @@ module.exports = {
   tidyNames,
   CLASS_NAMES, CHOICE_KINDS, MAX_CHOICES, MAX_CHOICE_NAME,
   MAX_GUILD_NAME, MAX_PLAYER_NAME, MAX_PARTY_NAME, MAX_GUILD_NOTES, MAX_PLAYER_NOTES, MIN_PARTY, MAX_PARTY,
-  MAX_BULK_PLAYERS, MAX_SCAN_IMAGES,
+  MAX_BULK_PLAYERS, MAX_SYNC_REMOVE, MAX_SCAN_IMAGES,
   NEEDS_MIGRATION, NEEDS_MIGRATION_30, NEEDS_MIGRATION_COLUMNS,
 };
