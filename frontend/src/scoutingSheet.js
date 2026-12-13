@@ -2,7 +2,8 @@
 //
 // The server decides what's in it (backend/scouting.js buildScoutingSheet);
 // this only lays it out: Interests and Feuds as two tables side by side, with
-// the guild notes and then the meta items under Interests. The picture is
+// the guild notes and then the meta items under Interests; priority players
+// are bold at the top of their group. The picture is
 // what gets posted to Discord, so it's drawn at twice its size to stay sharp
 // when someone taps to enlarge it.
 //
@@ -141,8 +142,9 @@ function rolesTable(ctx, x, y, title, color, groups, empty) {
       ctx.fillStyle = C.mute;
       ctx.fillText(fit(ctx, g.label, cols[0].w), x + cols[0].x, cy + 19);
     }
-    ctx.font = font(13.5, 700);
-    ctx.fillStyle = C.head;
+    // Priority players are listed first in their group, in bold.
+    ctx.font = r.priority ? font(13.5, 700) : font(13.5);
+    ctx.fillStyle = r.priority ? C.head : C.ink;
     ctx.fillText(fit(ctx, r.name, cols[1].w), x + cols[1].x, cy + 19);
     if (r.note) {
       ctx.font = font(11.5);

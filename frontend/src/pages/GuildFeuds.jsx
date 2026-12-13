@@ -44,9 +44,10 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 
 
 // The player table's columns, in order. `choices` names the list in `options`
 // a dropdown column picks from (`multi`: any number of them); every column
-// sorts. Caller and Priority are
-// ticks (`flag`): only Priority players go into the Discord post, and callers
-// are listed under Caller there.
+// sorts. Caller, Include and Priority are ticks (`flag`): Include puts a player
+// in the Discord post, Priority lists them first and in bold there, and
+// callers are listed under Caller. Include and Priority are officers' calls
+// (`officer`): everyone sees them, only officers can change them.
 const COLUMNS = [
   { key: 'name', label: 'Name', width: 'w-[16%]' },
   { key: 'class', label: 'Class', choices: 'classes', width: 'w-[12%]' },
@@ -55,7 +56,8 @@ const COLUMNS = [
   { key: 'party_type', label: 'Party Type', choices: 'party_types', width: 'w-[11%]' },
   { key: 'notes', label: 'Notes' },
   { key: 'caller', label: 'Caller', width: 'w-[6%]', flag: true },
-  { key: 'priority', label: 'Priority', width: 'w-[7%]', flag: true },
+  { key: 'include', label: 'Include', width: 'w-[6%]', flag: true, officer: true },
+  { key: 'priority', label: 'Priority', width: 'w-[7%]', flag: true, officer: true },
 ];
 const FLAGS = COLUMNS.filter((c) => c.flag);
 const DROPDOWNS = COLUMNS.filter((c) => c.choices);
@@ -317,7 +319,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
         {isOfficer && (
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="none" className="px-3 py-1.5 text-sm" icon={<Send className="w-3.5 h-3.5" />}
-              onClick={() => setScouting(true)} title="Post this guild's priority players, notes and meta items to a Discord channel, as a picture of a table">
+              onClick={() => setScouting(true)} title="Post this guild's included players, notes and meta items to a Discord channel, as a picture of a table">
               Post to Discord
             </Button>
             <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<Pencil className="w-3.5 h-3.5" />}
@@ -345,7 +347,8 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
           <div className="flex items-baseline gap-3">
             <h3 className={EYEBROW}>Players</h3>
             <span className="text-sm text-ash">
-              {guild.players.length} logged · {guild.players.filter((p) => p.priority).length} priority
+              {guild.players.length} logged · {guild.players.filter((p) => p.include).length} included
+              {' · '}{guild.players.filter((p) => p.priority).length} priority
             </span>
           </div>
           <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<ImageUp className="w-3.5 h-3.5" />}
@@ -354,7 +357,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
           </Button>
         </div>
 
-        <AddPlayerForm guild={guild} options={options} onChange={onChange} />
+        <AddPlayerForm guild={guild} options={options} isOfficer={isOfficer} onChange={onChange} />
 
         {guild.players.length === 0 ? (
           <div className="border border-line rounded-lg px-4 py-8 text-center text-sm text-ash">
@@ -362,7 +365,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
           </div>
         ) : (
           <div className="overflow-x-auto border border-line rounded-lg">
-            <table className="w-full min-w-[1180px] text-sm border-collapse">
+            <table className="w-full min-w-[1240px] text-sm border-collapse">
               <thead>
                 <tr className="bg-panelup text-left">
                   {linking && <th scope="col" className="w-10 pl-4 py-2.5"><span className="sr-only">Select</span></th>}
@@ -375,7 +378,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
               <tbody>
                 {players.map((p) => (
                   <PlayerRow
-                    key={p.id} guild={guild} player={p} options={options} parties={partiesOf[p.id] || []}
+                    key={p.id} guild={guild} player={p} options={options} isOfficer={isOfficer} parties={partiesOf[p.id] || []}
                     linking={linking} picked={picked.includes(p.id)} onPick={() => togglePick(p.id)}
                     onChange={onChange} onRemove={() => setRemovingPlayer(p)}
                   />
@@ -652,9 +655,12 @@ const BLANK_PLAYER = { name: '', class: '', swap_class: '', meta_items: [], part
 const fromPlayer = (player, key) => (Array.isArray(BLANK_PLAYER[key]) ? [...(player[key] || [])] : (player[key] || ''));
 const sameValue = (a, b) => (Array.isArray(a) ? JSON.stringify(a) === JSON.stringify(b || []) : a === (b || ''));
 
-function AddPlayerForm({ guild, options, onChange }) {
+function AddPlayerForm({ guild, options, isOfficer, onChange }) {
   const [form, setForm] = useState(BLANK_PLAYER);
-  const [flags, setFlags] = useState({ caller: false, priority: false });
+  // Only the ticks this member may set; the server refuses the others.
+  const myFlags = FLAGS.filter((f) => isOfficer || !f.officer);
+  const noFlags = () => Object.fromEntries(myFlags.map((f) => [f.key, false]));
+  const [flags, setFlags] = useState(noFlags);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const nameRef = useRef(null);
@@ -670,7 +676,7 @@ function AddPlayerForm({ guild, options, onChange }) {
       const res = await axios.post(`/api/feuds/${guild.id}/players`, { ...form, ...flags });
       onChange(res.data.guild);
       setForm(BLANK_PLAYER);
-      setFlags({ caller: false, priority: false });
+      setFlags(noFlags());
       // Straight on to the next one — players are usually logged a few at a time.
       nameRef.current?.focus();
     } catch (err) {
@@ -700,7 +706,7 @@ function AddPlayerForm({ guild, options, onChange }) {
         <input id="feud-p-notes" value={form.notes} onChange={(e) => set('notes')(e.target.value)} maxLength={500}
           placeholder="What to watch for" className={FIELD} />
       </div>
-      {FLAGS.map((f) => (
+      {myFlags.map((f) => (
         <label key={f.key} className="flex items-center gap-2 py-2.5 text-sm text-bone cursor-pointer select-none">
           <input type="checkbox" checked={flags[f.key]} onChange={(e) => setFlags((x) => ({ ...x, [f.key]: e.target.checked }))}
             className="w-[18px] h-[18px] accent-[rgb(var(--color-brass))] cursor-pointer" />
@@ -729,14 +735,16 @@ function ChoiceSelect({ id, value, onChange, choices = [], className = FIELD }) 
   );
 }
 
-// A Caller or Priority tick. Saves as soon as it's clicked, on its own,
-// whether or not the row is open for editing.
+// A Caller, Include or Priority tick. Saves as soon as it's clicked, on its
+// own, whether or not the row is open for editing. `locked`: shown but not
+// changeable (Include and Priority, for anyone but an officer).
 const FLAG_TEXT = {
   caller: { label: (n) => `${n} is a caller`, title: 'Callers are listed under Caller in the Discord post' },
-  priority: { label: (n) => `${n} is a priority player`, title: 'Priority players go into the Discord post' },
+  include: { label: (n) => `Include ${n} in the Discord post`, title: 'Included players go into the Discord post' },
+  priority: { label: (n) => `${n} is a priority player`, title: 'Priority players are listed first, in bold, in the Discord post' },
 };
 
-function FlagToggle({ field, guild, player, onChange }) {
+function FlagToggle({ field, guild, player, onChange, locked = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const toggle = async () => {
@@ -754,9 +762,10 @@ function FlagToggle({ field, guild, player, onChange }) {
   return (
     <>
       <input
-        type="checkbox" checked={player[field] === true} onChange={toggle} disabled={busy}
-        aria-label={FLAG_TEXT[field].label(player.name)} title={FLAG_TEXT[field].title}
-        className="w-[18px] h-[18px] mt-0.5 accent-[rgb(var(--color-brass))] cursor-pointer disabled:opacity-50"
+        type="checkbox" checked={player[field] === true} onChange={toggle} disabled={busy || locked}
+        aria-label={FLAG_TEXT[field].label(player.name)}
+        title={locked ? `${FLAG_TEXT[field].title}. Only officers can change this.` : FLAG_TEXT[field].title}
+        className="w-[18px] h-[18px] mt-0.5 accent-[rgb(var(--color-brass))] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
       />
       {error && <p className="text-xs text-oxblood mt-1">{error}</p>}
     </>
@@ -818,7 +827,7 @@ function MultiChoice({ id, value = [], onChange, choices = [], className = FIELD
 
 // ── ONE PLAYER ROW ──────────────────────────────────────────────────────────
 // Anyone can edit or remove anyone's entry; the row says who added it.
-function PlayerRow({ guild, player, options, parties, linking, picked, onPick, onChange, onRemove }) {
+function PlayerRow({ guild, player, options, isOfficer, parties, linking, picked, onPick, onChange, onRemove }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(BLANK_PLAYER);
   const [error, setError] = useState('');
@@ -885,7 +894,7 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
         </td>
         {FLAGS.map((f) => (
           <td key={f.key} className={`${cell} text-center`}>
-            <FlagToggle field={f.key} guild={guild} player={player} onChange={onChange} />
+            <FlagToggle field={f.key} guild={guild} player={player} onChange={onChange} locked={f.officer && !isOfficer} />
           </td>
         ))}
         <td className={`${cell} px-2 text-right whitespace-nowrap`}>
@@ -944,7 +953,7 @@ function PlayerRow({ guild, player, options, parties, linking, picked, onPick, o
       </td>
       {FLAGS.map((f) => (
         <td key={f.key} className={`${cell} text-center`}>
-          <FlagToggle field={f.key} guild={guild} player={player} onChange={onChange} />
+          <FlagToggle field={f.key} guild={guild} player={player} onChange={onChange} locked={f.officer && !isOfficer} />
         </td>
       ))}
       <td className={`${cell} px-2 py-1.5 text-right whitespace-nowrap`}>
