@@ -223,7 +223,7 @@ function layout(ctx, sheet) {
   ctx.fillText(fit(ctx, sheet.subtitle, W - PAD * 2), PAD, PAD + 42);
   const top = PAD + 58;
 
-  const empty = sheet.notice || 'None of their priority players here.';
+  const empty = sheet.notice || 'Nobody included here.';
   let left = top;
   left += rolesTable(ctx, PAD, left, 'Interests', C.gold, sheet.interests, empty) + GAP;
   left += notesTable(ctx, PAD, left, sheet.notes) + GAP;
@@ -231,7 +231,7 @@ function layout(ctx, sheet) {
 
   const rightX = PAD + COL_W + GAP;
   const right = top + rolesTable(ctx, rightX, top, 'Feuds', C.red, sheet.feuds,
-    sheet.notice ? '—' : 'None of their priority players here.');
+    sheet.notice ? '—' : 'Nobody included here.');
 
   return Math.max(left, right) + PAD;
 }

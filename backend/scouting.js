@@ -30,9 +30,14 @@ const NOTE_MAX = 1500;
 // players with no class), so a ticked player is never left out. A caller is
 // listed under Caller and under their class.
 //
+// Caller is the one group that doesn't need Include: knowing who calls
+// matters whoever else is posted, so every player ticked Caller is listed
+// there (`everyone`). Under their class, and under meta items, they need
+// Include like anyone else.
+//
 // `one`/`many` are the group's name for one player and for several.
 const INTERESTS = [
-  { one: 'Caller', many: 'Callers', test: (p) => p.caller === true },
+  { one: 'Caller', many: 'Callers', test: (p) => p.caller === true, everyone: true },
   { one: 'Tanks', classes: ['Steelheart', 'Warden', 'Crusader'] },
   { one: 'Healer/Supports', classes: ['Oracle', 'Seeker', 'Ranger'] },
 ];
@@ -67,9 +72,9 @@ const row = (p) => ({
 // priority players first, then the rest, each A–Z (`players` arrives A–Z and
 // the sort is stable).
 const priorityFirst = (a, b) => Number(b.priority === true) - Number(a.priority === true);
-function groupsOf(groups, players) {
+function groupsOf(groups, players, everyone) {
   return groups.map((g) => {
-    const list = players.filter((p) => takes(g, p)).sort(priorityFirst);
+    const list = (g.everyone ? everyone : players).filter((p) => takes(g, p)).sort(priorityFirst);
     return list.length ? { label: list.length === 1 ? g.one : (g.many || g.one), rows: list.map(row) } : null;
   }).filter(Boolean);
 }
@@ -95,7 +100,8 @@ function metaOf(players, metaItems) {
  * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
  *   notes, players [{ name, class, swap_class, meta_items, party_type,
  *   include, priority, caller, notes }]. Everything on a player but the name
- *   may be empty. Only players with include true are in it.
+ *   may be empty. Only players with include true are in it, except that
+ *   every player ticked Caller is listed under Caller.
  * @param {string[]} [metaItems]  The Meta Item list, for the meta items' order.
  * @param {string} [house]  The guild's own name, for the subtitle.
  * @returns {{ title, subtitle, notice, interests, feuds, notes, meta }}
@@ -105,19 +111,21 @@ function metaOf(players, metaItems) {
  */
 function buildScoutingSheet({ guild, metaItems = [], house = '' }) {
   const everyone = guild?.players || [];
-  const players = everyone.filter((p) => p.include === true).sort(byName);
+  const all = [...everyone].sort(byName);
+  const players = all.filter((p) => p.include === true);
+  const callers = all.filter((p) => p.caller === true);
   const notes = String(guild?.notes || '').trim();
 
   let notice = null;
   if (!notes && !everyone.length) notice = 'Nothing on file for them yet. Add what you know on the Feuds page.';
-  else if (!players.length) notice = 'Nobody is included yet. An officer ticks Include on the Feuds page to list players here.';
+  else if (!players.length && !callers.length) notice = 'Nobody is included yet. An officer ticks Include on the Feuds page to list players here.';
 
   return {
     title: `Scouting: ${guild?.name || 'Unknown guild'}`,
     subtitle: ['Priority players in bold', 'From the Feuds page', house].filter(Boolean).join(' · '),
     notice,
-    interests: groupsOf(INTERESTS, players),
-    feuds: groupsOf(FEUDS, players),
+    interests: groupsOf(INTERESTS, players, all),
+    feuds: groupsOf(FEUDS, players, all),
     notes,
     meta: metaOf(players, metaItems),
   };

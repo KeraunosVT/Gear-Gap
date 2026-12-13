@@ -150,6 +150,24 @@ describe('buildScoutingSheet', () => {
     assert.equal(sheet.notice, null);
   });
 
+  test('a caller is listed under Caller even when not included, but nowhere else', () => {
+    const guild = { ...GUILD, players: [
+      player('a', 'Boss', 'Steelheart', { caller: true, include: false, meta_items: ['Gravity'] }),
+      player('b', 'Grunt', 'Scout'),
+    ] };
+    const sheet = buildScoutingSheet({ guild, metaItems: META });
+    assert.deepEqual(sheet.interests.map((g) => [g.label, g.rows.map((r) => r.name)]), [['Caller', ['Boss']]]);
+    assert.deepEqual(sheet.feuds.map((g) => [g.label, g.rows.map((r) => r.name)]), [['Sprayers', ['Grunt']]]);
+    assert.deepEqual(sheet.meta, [], 'not included, so not under meta items');
+  });
+
+  test('a caller alone is enough to post: no notice', () => {
+    const guild = { ...GUILD, players: [player('a', 'Boss', 'Steelheart', { caller: true, include: false })] };
+    const sheet = buildScoutingSheet({ guild });
+    assert.equal(sheet.notice, null);
+    assert.deepEqual(sheet.feuds, []);
+  });
+
   test('players on file but none included: a notice says how to pick them', () => {
     const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', { include: false, priority: true })] };
     const sheet = buildScoutingSheet({ guild });
