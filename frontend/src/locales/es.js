@@ -764,7 +764,7 @@ export default {
 
   // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Informe de exploración',
-  'scout.explain': 'Sus notas de gremio, los jugadores marcados como Prioridad con su clase y notas, y sus grupos habituales, de la página de Rivalidades.',
+  'scout.explain': 'Los jugadores marcados como Prioridad en la página de Rivalidades, ordenados en Intereses, Rivalidades y Notas, con las notas del gremio y quién lleva cada objeto meta.',
   'scout.notePlaceholder': 'p. ej. Primero a sus sanadores',
   'scout.posted': 'Informe de exploración sobre {guild} publicado.',
   'scout.postedTo': 'Informe de exploración sobre {guild} publicado en #{channel}.',

@@ -768,7 +768,7 @@ export default {
 
   // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Scouting report',
-  'scout.explain': 'Their guild notes, the players ticked Priority with class and notes, and their usual parties, from the Feuds page.',
+  'scout.explain': 'The players ticked Priority on the Feuds page, sorted into Interests, Feuds and Notes, with the guild notes and who carries each meta item.',
   'scout.notePlaceholder': 'e.g. Focus their healers first',
   'scout.posted': 'Scouting report on {guild} posted.',
   'scout.postedTo': 'Scouting report on {guild} posted to #{channel}.',

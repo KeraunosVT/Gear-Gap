@@ -764,7 +764,7 @@ export default {
 
   // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Relatório de reconhecimento',
-  'scout.explain': 'As notas da guilda, os jogadores marcados como Prioridade com classe e notas, e os grupos de sempre, da página de Rivalidades.',
+  'scout.explain': 'Os jogadores marcados como Prioridade na página de Rivalidades, organizados em Interesses, Rivalidades e Notas, com as notas da guilda e quem usa cada item meta.',
   'scout.notePlaceholder': 'ex.: Foquem os curandeiros primeiro',
   'scout.posted': 'Relatório de reconhecimento sobre {guild} postado.',
   'scout.postedTo': 'Relatório de reconhecimento sobre {guild} postado em #{channel}.',
