@@ -50,6 +50,8 @@ before(async () => {
   app.use(express.json());
   app.use((req, res, next) => {
     req.user = { id: req.get('x-id') || '111', username: req.get('x-user') || 'Vex' };
+    // An officer holds 'attendance', as the officer roles' sessions do.
+    if (req.get('x-officer')) req.user.permissions = ['attendance'];
     next();
   });
   // Fresh per request, so each test's database is the one the routes see.
@@ -76,11 +78,13 @@ beforeEach(() => {
 async function call(method, path, body, user) {
   const headers = { 'content-type': 'application/json' };
   if (user) { headers['x-user'] = user.name; headers['x-id'] = user.id; }
+  if (user?.officer) headers['x-officer'] = '1';
   const res = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, body: await res.json() };
 }
 
-const OFFICER = { id: '1', name: 'Officer A' };
+const OFFICER = { id: '1', name: 'Officer A', officer: true };
+const OFFICER_B = { id: '4', name: 'Officer B', officer: true };
 const MEMBER_B = { id: '2', name: 'Member B' };
 const MEMBER_C = { id: '3', name: 'Member C' };
 
@@ -191,21 +195,36 @@ describe('players — any member', () => {
     assert.equal(db.tables.feud_players.length, 1);
   });
 
-  test('priority starts off, can be ticked when adding, and is toggled on its own', async () => {
+  test('include and priority start off; an officer can tick them when adding, and toggle each on its own', async () => {
     const g = await addGuild();
     await addPlayer(g.id, { name: 'One' });
-    const { body } = await addPlayer(g.id, { name: 'Two', priority: true, party_type: 'Kill Squad' });
-    assert.deepEqual(body.guild.players.map((p) => [p.name, p.priority]), [['One', false], ['Two', true]]);
+    const { body } = await addPlayer(g.id, { name: 'Two', include: true, priority: true, party_type: 'Kill Squad' }, OFFICER);
+    assert.deepEqual(body.guild.players.map((p) => [p.name, p.include, p.priority]), [['One', false, false], ['Two', true, true]]);
 
     const two = playerNamed(body.guild, 'Two');
-    const off = await call('PATCH', `/api/feuds/${g.id}/players/${two.id}`, { priority: false }, MEMBER_C);
+    const off = await call('PATCH', `/api/feuds/${g.id}/players/${two.id}`, { priority: false }, OFFICER_B);
     assert.equal(off.status, 200);
     const after = playerNamed(off.body.guild, 'Two');
-    assert.deepEqual([after.priority, after.party_type, after.updated_by_name], [false, 'Kill Squad', 'Member C']);
+    assert.deepEqual([after.include, after.priority, after.party_type, after.updated_by_name], [true, false, 'Kill Squad', 'Officer B']);
     // Anything but a real true is off.
     const one = playerNamed(body.guild, 'One');
-    const odd = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { priority: 'yes' });
-    assert.equal(playerNamed(odd.body.guild, 'One').priority, false);
+    const odd = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { include: 'yes' }, OFFICER);
+    assert.equal(playerNamed(odd.body.guild, 'One').include, false);
+  });
+
+  test('a member who is not an officer cannot tick include or priority, anywhere', async () => {
+    const g = await addGuild();
+    const { body } = await addPlayer(g.id, { name: 'One' }, MEMBER_B);
+    const id = body.guild.players[0].id;
+    for (const fields of [{ include: true }, { priority: true }, { include: false }]) {
+      const res = await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { notes: 'x', ...fields }, MEMBER_B);
+      assert.equal(res.status, 403, JSON.stringify(fields));
+      assert.match(res.body.error, /Only officers/);
+    }
+    assert.equal((await addPlayer(g.id, { name: 'Two', priority: true }, MEMBER_B)).status, 403);
+    const bulk = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'Three', include: true }] }, MEMBER_B);
+    assert.equal(bulk.status, 403);
+    assert.deepEqual(db.tables.feud_players.map((p) => [p.name, p.include, p.priority, p.notes]), [['One', false, false, '']], 'nothing changed');
   });
 
   test('caller starts off and is ticked on its own, like priority', async () => {
@@ -219,11 +238,11 @@ describe('players — any member', () => {
     assert.equal(playerNamed(bare.body.guild, 'Two').caller, false);
   });
 
-  test('players added in bulk are off priority unless sent ticked', async () => {
+  test('players added in bulk are off include and priority unless an officer sends them ticked', async () => {
     const g = await addGuild();
-    const res = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One', priority: true }, { name: 'Two' }] });
+    const res = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One', include: true }, { name: 'Two' }] }, OFFICER);
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.guild.players.map((p) => p.priority), [true, false]);
+    assert.deepEqual(res.body.guild.players.map((p) => [p.include, p.priority]), [[true, false], [false, false]]);
   });
 
   test('an edit can clear a dropdown with a blank, and leaves the ones it did not send', async () => {
@@ -582,10 +601,10 @@ describe('the audit log', () => {
     assert.deepEqual(e.body.about, { guild: 'Iron Covenant', player: 'Alpha' });
 
     const id = body.guild.players[0].id;
-    await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { priority: true }, MEMBER_C);
+    await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { caller: true }, MEMBER_C);
     e = await last(3);
     assert.deepEqual([e.path, e.display_name], [`/feuds/${g.id}/players/${id}`, 'Member C']);
-    assert.deepEqual(e.body, { about: { guild: 'Iron Covenant', player: 'Alpha' }, priority: true });
+    assert.deepEqual(e.body, { about: { guild: 'Iron Covenant', player: 'Alpha' }, caller: true });
 
     await call('DELETE', `/api/feuds/${g.id}/players/${id}`, undefined, MEMBER_C);
     e = await last(4);

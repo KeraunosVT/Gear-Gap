@@ -1,7 +1,8 @@
 // backend/scouting.js — one enemy guild's scouting report, as a Discord post.
 //
-// What the guild has written about them on the Feuds page — the players
-// ticked Priority, sorted by role into Interests and Feuds, the guild notes
+// What the guild has written about them on the Feuds page — the players an
+// officer ticked Include, sorted by role into Interests and Feuds (the ones
+// ticked Priority first in each, in bold), the guild notes
 // and who carries each meta item — put in the channel before a fight, when
 // people are actually looking. Sent by hand: the Post to Discord button on
 // the Feuds page, or Post scouting on a signup whose opponent is set. There is
@@ -58,18 +59,23 @@ function takes(group, p) {
   return group.classes.includes(p.class);
 }
 
-// A row of a table: the name, "Oracle / Seeker", the party type and a note.
+// A row of a table: the name, "Oracle / Seeker", the party type, a note, and
+// whether they're a priority (drawn bold).
 const row = (p) => ({
   name: p.name,
+  priority: p.priority === true,
   class: [p.class, p.swap_class].filter(Boolean).join(' / '),
   party: p.party_type || '',
   note: oneLine(p.notes),
 });
 
-// The groups that have anyone in them, each with its label and rows.
+// The groups that have anyone in them, each with its label and rows:
+// priority players first, then the rest, each A–Z (`players` arrives A–Z and
+// the sort is stable).
+const priorityFirst = (a, b) => Number(b.priority === true) - Number(a.priority === true);
 function groupsOf(groups, players) {
   return groups.map((g) => {
-    const list = players.filter((p) => takes(g, p));
+    const list = players.filter((p) => takes(g, p)).sort(priorityFirst);
     return list.length ? { label: list.length === 1 ? g.one : (g.many || g.one), rows: list.map(row) } : null;
   }).filter(Boolean);
 }
@@ -94,27 +100,27 @@ function metaOf(players, metaItems) {
  *
  * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
  *   notes, players [{ name, class, swap_class, meta_items, party_type,
- *   priority, caller, notes }]. Everything on a player but the name may be
- *   empty. Only players with priority true are included.
+ *   include, priority, caller, notes }]. Everything on a player but the name
+ *   may be empty. Only players with include true are in it.
  * @param {string[]} [metaItems]  The Meta Item list, for the meta items' order.
  * @param {string} [house]  The guild's own name, for the subtitle.
  * @returns {{ title, subtitle, notice, interests, feuds, notes, meta }}
- *   `interests` and `feuds` are [{ label, rows: [{ name, class, party, note }] }];
+ *   `interests` and `feuds` are [{ label, rows: [{ name, priority, class, party, note }] }];
  *   `meta` is [{ item, players: [name] }]; `notice` is a line to show in place
  *   of players when there are none to show, else null.
  */
 function buildScoutingSheet({ guild, metaItems = [], house = '' }) {
   const everyone = guild?.players || [];
-  const players = everyone.filter((p) => p.priority === true).sort(byName);
+  const players = everyone.filter((p) => p.include === true).sort(byName);
   const notes = String(guild?.notes || '').trim();
 
   let notice = null;
   if (!notes && !everyone.length) notice = 'Nothing on file for them yet. Add what you know on the Feuds page.';
-  else if (!players.length) notice = 'No priority players ticked yet. Tick Priority on the Feuds page to list them here.';
+  else if (!players.length) notice = 'Nobody is included yet. An officer ticks Include on the Feuds page to list players here.';
 
   return {
     title: `Scouting: ${guild?.name || 'Unknown guild'}`,
-    subtitle: ['Priority players', 'From the Feuds page', house].filter(Boolean).join(' · '),
+    subtitle: ['Priority players in bold', 'From the Feuds page', house].filter(Boolean).join(' · '),
     notice,
     interests: groupsOf(INTERESTS, players),
     feuds: groupsOf(FEUDS, players),

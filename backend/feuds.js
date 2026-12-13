@@ -11,9 +11,11 @@
 //
 // A player has a name, and optionally a class, a swap class, a meta item, a
 // party type and notes (migration 30; a player carries any number of meta
-// items since migration 33), a Priority tick (migration 31) — the
-// Discord post (./scouting.js) lists only ticked players — and a Caller tick
-// (migration 32), which puts them under Caller in that post. The class dropdowns use the class list
+// items since migration 33), and three ticks: Include (migration 34) puts them
+// in the Discord post (./scouting.js), Priority (migration 31) lists them
+// first and in bold there, and Caller (migration 32) puts them under Caller.
+// Include and Priority are officers' calls ('attendance'): the member routes
+// refuse them from anyone else. Caller is anyone's. The class dropdowns use the class list
 // below; Meta Item and Party Type use feud_choices, lists officers edit on the
 // page (setChoices, behind 'attendance' in ./admin/feuds.js). Players
 // can also be added in bulk, from names read off a screenshot of the guild's
@@ -25,6 +27,7 @@
 const express = require('express');
 const multer = require('multer');
 const { fetchAll } = require('./pagedRead');
+const { userHas } = require('./permissions');
 const vision = require('./vision');
 const weaponClasses = require('../shared/weaponClasses.json');
 
@@ -62,14 +65,17 @@ const CLASS_BY_LOWER = byLower(CLASS_NAMES);
 
 const NEEDS_MIGRATION = 'The Feuds page needs migration 26 to be run first.';
 const NEEDS_MIGRATION_30 = 'The Feuds page needs migration 30 to be run first.';
-// A player column that isn't there: 33's meta_items, or an earlier one's on a
+// A player column that isn't there: 34's include, or an earlier one's on a
 // database that is further behind.
-const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 33 (and 30 to 32, if they have not run) to be run first.';
+const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 34 (and 30 to 33, if they have not run) to be run first.';
+// The ticks only officers may change.
+const OFFICER_FLAGS = ['include', 'priority'];
+const isOfficer = (user) => userHas(user, 'attendance');
 const MAX_META_ITEMS = 10;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GUILD_COLUMNS = 'id, name, notes, notes_updated_by_name, notes_updated_at, created_by_name, created_at';
-const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_items, party_type, priority, caller, notes, created_by_name, created_at, updated_by_name, updated_at';
+const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_items, party_type, include, priority, caller, notes, created_by_name, created_at, updated_by_name, updated_at';
 const PARTY_COLUMNS = 'id, guild_id, name, created_by_name, created_at';
 
 function httpError(status, message, extra = {}) {
@@ -113,7 +119,7 @@ function sameMoment(a, b) {
 // Postgres's "no such table", or PostgREST's word for the same thing.
 const isMissingTable = (err) => Boolean(err) && (err.code === '42P01' || err.code === 'PGRST205');
 // The same for a column: what a read or a write naming a column from migration
-// 30 to 33 gets before it has run.
+// 30 to 34 gets before it has run.
 const isMissingColumn = (err) => Boolean(err) && (err.code === '42703' || err.code === 'PGRST204');
 const isUniqueViolation = (err) => Boolean(err) && err.code === '23505';
 
@@ -366,7 +372,10 @@ function createFeuds(supabase) {
     return out;
   }
 
-  function playerFields(input, { partial = false, lookups, keepMeta = [] } = {}) {
+  function playerFields(input, { partial = false, lookups, keepMeta = [], officer = false } = {}) {
+    if (!officer && OFFICER_FLAGS.some((f) => input[f] !== undefined)) {
+      throw httpError(403, 'Only officers can tick Include or Priority.');
+    }
     const out = {};
     if (!partial || input.name !== undefined) {
       const name = cleanLine(input.name, MAX_PLAYER_NAME);
@@ -383,7 +392,8 @@ function createFeuds(supabase) {
       out.party_type = cleanChoice(input.party_type, lookups.party_type, 'Pick a party type from the list.');
     }
     if (!partial || input.notes !== undefined) out.notes = cleanNotes(input.notes, MAX_PLAYER_NOTES);
-    // Only a real true ticks either.
+    // Only a real true ticks any of them.
+    if (!partial || input.include !== undefined) out.include = input.include === true;
     if (!partial || input.priority !== undefined) out.priority = input.priority === true;
     if (!partial || input.caller !== undefined) out.caller = input.caller === true;
     return out;
@@ -391,7 +401,7 @@ function createFeuds(supabase) {
 
   async function addPlayer(guildId, input, user) {
     const guild = await guildRow(guildId);
-    const fields = playerFields(input || {}, { lookups: await choiceLookups() });
+    const fields = playerFields(input || {}, { lookups: await choiceLookups(), officer: isOfficer(user) });
     const by = who(user);
     const now = new Date().toISOString();
     const { error } = await supabase.from('feud_players').insert({
@@ -420,7 +430,7 @@ function createFeuds(supabase) {
     const rows = [];
     const skipped = [];
     for (const item of items) {
-      const fields = playerFields(item || {}, { lookups });
+      const fields = playerFields(item || {}, { lookups, officer: isOfficer(user) });
       const key = fields.name.toLowerCase();
       if (taken.has(key)) { skipped.push(fields.name); continue; }
       taken.add(key);
@@ -454,7 +464,7 @@ function createFeuds(supabase) {
       if (!current) throw httpError(404, 'That player has been removed.');
       keepMeta = current.meta_items || [];
     }
-    const fields = playerFields(input || {}, { partial: true, lookups: await choiceLookups(), keepMeta });
+    const fields = playerFields(input || {}, { partial: true, lookups: await choiceLookups(), keepMeta, officer: isOfficer(user) });
     if (!Object.keys(fields).length) return getGuild(guild.id);
     const by = who(user);
     const { data, error } = await supabase.from('feud_players')
@@ -593,7 +603,7 @@ const scanUpload = multer({
 });
 
 // The error a route answers with: the rule's own message and status, "needs
-// migration 26" for a missing table, "needs migration 33" for a missing column,
+// migration 26" for a missing table, "needs migration 34" for a missing column,
 // and a plain failure for anything else.
 function sendError(res, err, fallback) {
   if (isMissingTable(err)) return res.status(503).json({ error: NEEDS_MIGRATION });

@@ -2,11 +2,12 @@
 // page, and the buttons that send it.
 //
 // The claims worth holding:
-//   - the report (the data the page draws as a picture) sorts each ticked
-//     Priority player into the Interests or Feuds group for their class
-//     (Other if none fits), callers under Caller too, and lists who carries
-//     each meta item in the Meta Item list's order;
-//   - a guild with nothing on file, or nobody ticked, says so;
+//   - the report (the data the page draws as a picture) sorts each included
+//     player into the Interests or Feuds group for their class (Other if
+//     none fits), callers under Caller too, priority players first and
+//     marked, and lists who carries each meta item in the Meta Item list's
+//     order;
+//   - a guild with nothing on file, or nobody included, says so;
 //   - the message above the picture names the guild, the event and the note;
 //   - a signup's opponent is looked up on the Feuds page ignoring case and
 //     spacing, and one that isn't there is refused, not posted blank;
@@ -55,8 +56,8 @@ const { createFakeDb } = require('./fakeFeudsDb');
 
 const inMinutes = (m) => new Date(Date.now() + m * 60_000).toISOString();
 
-// Ticked Priority unless a test says otherwise: only ticked players are posted.
-const player = (id, name, cls, extra = {}) => ({ id, name, class: cls, notes: '', priority: true, ...extra });
+// Included unless a test says otherwise: only included players are posted.
+const player = (id, name, cls, extra = {}) => ({ id, name, class: cls, notes: '', include: true, ...extra });
 const GUILD = {
   id: 'g1',
   name: 'Iron Vow',
@@ -67,7 +68,7 @@ const GUILD = {
     player('p3', 'Charlie', 'Scout', { meta_items: ['Fear Wand', 'Gravity'], party_type: 'Kill Squad' }),
     player('p4', 'Delta', 'Gladiator', { meta_items: ['Gravity'] }),
     player('p5', 'Echo', 'Paladin'),
-    player('p6', 'Foxtrot', 'Scout', { priority: false }),
+    player('p6', 'Foxtrot', 'Scout', { include: false }),
   ],
 };
 const META = ['Fear Wand', 'Gravity', 'Ramux GS'];
@@ -77,18 +78,18 @@ describe('buildScoutingSheet', () => {
   test('Interests: callers, then tanks and healers by class; a caller is under their class too', () => {
     const { interests } = buildScoutingSheet({ guild: GUILD, metaItems: META });
     assert.deepEqual(interests, [
-      { label: 'Caller', rows: [{ name: 'Alpha', class: 'Steelheart', party: '', note: 'Main caller.' }] },
-      { label: 'Tanks (Steelhearts)', rows: [{ name: 'Alpha', class: 'Steelheart', party: '', note: 'Main caller.' }] },
-      { label: 'Healer/Supports', rows: [{ name: 'Bravo', class: 'Oracle / Seeker', party: '', note: '' }] },
+      { label: 'Caller', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', party: '', note: 'Main caller.' }] },
+      { label: 'Tanks (Steelhearts)', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', party: '', note: 'Main caller.' }] },
+      { label: 'Healer/Supports', rows: [{ name: 'Bravo', priority: false, class: 'Oracle / Seeker', party: '', note: '' }] },
     ]);
   });
 
-  test('Feuds: each group by class, and Other for any class no group names; unticked players are left out', () => {
+  test('Feuds: each group by class, and Other for any class no group names; players not included are left out', () => {
     const { feuds } = buildScoutingSheet({ guild: GUILD, metaItems: META });
     assert.deepEqual(feuds, [
-      { label: 'Sprayers', rows: [{ name: 'Charlie', class: 'Scout', party: 'Kill Squad', note: '' }] },
-      { label: 'Glad', rows: [{ name: 'Delta', class: 'Gladiator', party: '', note: '' }] },
-      { label: 'Other', rows: [{ name: 'Echo', class: 'Paladin', party: '', note: '' }] },
+      { label: 'Sprayers', rows: [{ name: 'Charlie', priority: false, class: 'Scout', party: 'Kill Squad', note: '' }] },
+      { label: 'Glad', rows: [{ name: 'Delta', priority: false, class: 'Gladiator', party: '', note: '' }] },
+      { label: 'Other', rows: [{ name: 'Echo', priority: false, class: 'Paladin', party: '', note: '' }] },
     ]);
     assert.ok(!JSON.stringify(feuds).includes('Foxtrot'));
   });
@@ -105,6 +106,16 @@ describe('buildScoutingSheet', () => {
       const sheet = buildScoutingSheet({ guild: { ...GUILD, players: [player('p', 'Solo', cls)] } });
       assert.deepEqual([...labels(sheet.interests), ...labels(sheet.feuds)], [group], `${cls}`);
     }
+  });
+
+  test('priority players come first in their group, marked; then the rest; each A–Z', () => {
+    const guild = { ...GUILD, players: [
+      player('a', 'Able', 'Scout'), player('b', 'Zed', 'Scout', { priority: true }),
+      player('c', 'Cole', 'Scout'), player('d', 'Max', 'Scout', { priority: true }),
+      player('e', 'Out', 'Scout', { priority: true, include: false }),
+    ] };
+    const [sprayers] = buildScoutingSheet({ guild }).feuds;
+    assert.deepEqual(sprayers.rows.map((r) => [r.name, r.priority]), [['Max', true], ['Zed', true], ['Able', false], ['Cole', false]]);
   });
 
   test('a group with several players uses its plural name; players are A–Z', () => {
@@ -131,14 +142,14 @@ describe('buildScoutingSheet', () => {
   test('title and subtitle name the guild and the house', () => {
     const sheet = buildScoutingSheet({ guild: GUILD, house: 'For The Plot' });
     assert.equal(sheet.title, 'Scouting: Iron Vow');
-    assert.equal(sheet.subtitle, 'Priority players · From the Feuds page · For The Plot');
+    assert.equal(sheet.subtitle, 'Priority players in bold · From the Feuds page · For The Plot');
     assert.equal(sheet.notice, null);
   });
 
-  test('players on file but none ticked: a notice says how to pick them', () => {
-    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', { priority: false })] };
+  test('players on file but none included: a notice says how to pick them', () => {
+    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', { include: false, priority: true })] };
     const sheet = buildScoutingSheet({ guild });
-    assert.match(sheet.notice, /No priority players ticked yet/);
+    assert.match(sheet.notice, /Nobody is included yet/);
     assert.deepEqual([sheet.interests, sheet.feuds, sheet.meta], [[], [], []]);
   });
 
@@ -207,7 +218,7 @@ describe('the scouting routes', () => {
     scoutingChannel = null;
     db = createFakeDb({
       feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
-      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true, meta_items: ['Gravity'] }],
+      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', include: true, meta_items: ['Gravity'] }],
       feud_choices: [{ id: '00000000-0000-4000-8000-0000000000c1', kind: 'meta_item', name: 'Gravity', position: 0 }],
       signup_events: [
         { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'iron   VOW', starts_at: inMinutes(40) },
@@ -234,7 +245,7 @@ describe('the scouting routes', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.enemy, 'Iron Vow', "the Feuds page's own spelling");
     assert.equal(res.body.event.title, 'Guild War');
-    assert.deepEqual(res.body.sheet.feuds, [{ label: 'Sprayers', rows: [{ name: 'Alpha', class: 'Scout', party: '', note: '' }] }]);
+    assert.deepEqual(res.body.sheet.feuds, [{ label: 'Sprayers', rows: [{ name: 'Alpha', priority: false, class: 'Scout', party: '', note: '' }] }]);
     assert.deepEqual(res.body.sheet.meta, [{ item: 'Gravity', players: ['Alpha'] }], 'the Meta Item list is read');
     assert.equal(res.body.sheet.notes, 'Heavy ranged.');
     assert.match(res.body.sheet.subtitle, /For The Plot/);
