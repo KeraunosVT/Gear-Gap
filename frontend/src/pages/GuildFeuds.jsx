@@ -16,7 +16,7 @@ import { diffRoster } from '../rosterDiff';
 
 // ── FEUDS ───────────────────────────────────────────────────────────────────
 // The enemy guilds we keep notes on, written by the guild itself
-// (backend/feuds.js). Officers holding 'attendance' put a guild on the page,
+// (backend/feuds.js). Officers holding 'feuds' put a guild on the page,
 // rename it, remove it and post it to Discord. Everyone else can add its
 // players — name, class, swap class, meta item, party type, notes — edit or
 // remove anyone's, write the guild's shared notes, and link players who
@@ -92,7 +92,7 @@ export default function GuildFeuds() {
   const { guildId } = useParams();
   const navigate = useNavigate();
   const { can } = useAuth();
-  const isOfficer = can('attendance');
+  const isOfficer = can('feuds');
 
   const [guilds, setGuilds] = useState(null);
   const [options, setOptions] = useState(EMPTY_OPTIONS);

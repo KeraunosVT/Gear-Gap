@@ -1,6 +1,6 @@
 // backend/admin/feuds.js — officers put a guild on the Feuds page, rename it
 // or take it off, and keep the Meta Item and Party Type dropdown lists. Registered onto the one admin router by ../admin.js; access
-// is gated by route prefix in ../permissions.js ('/feuds' → 'attendance'), and
+// is gated by route prefix in ../permissions.js ('/feuds' → 'feuds'), and
 // every write here lands in the audit log.
 //
 // Everything else on the page — players, classes, notes, parties — is open to

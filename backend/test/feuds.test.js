@@ -1,8 +1,8 @@
 // backend/test/feuds.test.js — the Feuds page, driven over real HTTP.
 //
 // What has to hold:
-//   - officers alone put a guild on the page (the admin routes, behind
-//     'attendance'), and a name can't go on twice in different case;
+//   - Feuds officers alone put a guild on the page (the admin routes, behind
+//     'feuds'), and a name can't go on twice in different case;
 //   - any member can add a player, and edit or remove anyone's, with who added
 //     and who last changed it kept;
 //   - a player can be in several parties; a party needs two people and is
@@ -50,8 +50,9 @@ before(async () => {
   app.use(express.json());
   app.use((req, res, next) => {
     req.user = { id: req.get('x-id') || '111', username: req.get('x-user') || 'Vex' };
-    // An officer holds 'attendance', as the officer roles' sessions do.
-    if (req.get('x-officer')) req.user.permissions = ['attendance'];
+    // A Feuds officer holds 'feuds'; x-perms gives any other set.
+    if (req.get('x-officer')) req.user.permissions = ['feuds'];
+    if (req.get('x-perms')) req.user.permissions = req.get('x-perms').split(',');
     next();
   });
   // Fresh per request, so each test's database is the one the routes see.
@@ -79,6 +80,7 @@ async function call(method, path, body, user) {
   const headers = { 'content-type': 'application/json' };
   if (user) { headers['x-user'] = user.name; headers['x-id'] = user.id; }
   if (user?.officer) headers['x-officer'] = '1';
+  if (user?.perms) headers['x-perms'] = user.perms.join(',');
   const res = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, body: await res.json() };
 }
@@ -99,9 +101,9 @@ async function addPlayer(guildId, fields, user = MEMBER_B) {
 const playerNamed = (guild, name) => guild.players.find((p) => p.name === name);
 
 describe('guilds — officers only', () => {
-  test('the officer routes sit behind attendance, the member ones behind nothing extra', () => {
-    assert.equal(permissionForPath('/feuds'), 'attendance');
-    assert.equal(permissionForPath('/feuds/abc'), 'attendance');
+  test('the officer routes sit behind feuds, the member ones behind nothing extra', () => {
+    assert.equal(permissionForPath('/feuds'), 'feuds');
+    assert.equal(permissionForPath('/feuds/abc'), 'feuds');
   });
 
   test('adding one records who added it, and its starting notes', async () => {
@@ -210,6 +212,15 @@ describe('players — any member', () => {
     const one = playerNamed(body.guild, 'One');
     const odd = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { include: 'yes' }, OFFICER);
     assert.equal(playerNamed(odd.body.guild, 'One').include, false);
+  });
+
+  test('attendance alone is not a Feuds officer: include and priority are refused', async () => {
+    const g = await addGuild();
+    const { body } = await addPlayer(g.id, { name: 'One' });
+    const attendanceOnly = { id: '5', name: 'Attendance Officer', perms: ['attendance'] };
+    const res = await call('PATCH', `/api/feuds/${g.id}/players/${body.guild.players[0].id}`, { include: true }, attendanceOnly);
+    assert.equal(res.status, 403);
+    assert.equal(db.tables.feud_players[0].include, false);
   });
 
   test('a member who is not an officer cannot tick include or priority, anywhere', async () => {
@@ -548,8 +559,8 @@ describe('the dropdown lists — officers only', () => {
   const save = (kind, items, user = OFFICER) => call('PUT', `/api/admin/feuds/choices/${kind}`, { items }, user);
   const listOf = async (kind) => (await call('GET', '/api/feuds')).body.choices[kind];
 
-  test('sit behind attendance with the rest of the officer routes', () => {
-    assert.equal(permissionForPath('/feuds/choices/meta_item'), 'attendance');
+  test('sit behind feuds with the rest of the officer routes', () => {
+    assert.equal(permissionForPath('/feuds/choices/meta_item'), 'feuds');
   });
 
   test('the page gets both lists in their order, as names and with ids', async () => {

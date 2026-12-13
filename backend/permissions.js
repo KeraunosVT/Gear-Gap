@@ -22,7 +22,10 @@ const supabase = SUPABASE_URL && SUPABASE_SERVICE_KEY
 const ALL_PERMISSIONS = [
   { key: 'match', label: 'War Records', hint: 'Upload, edit and delete matches' },
   { key: 'parties', label: 'Parties', hint: 'Roster builder and member roles' },
-  { key: 'attendance', label: 'Attendance', hint: 'Voice snapshots, event logs, signups, scouting posts and the guilds on Feuds' },
+  { key: 'attendance', label: 'Attendance', hint: 'Voice snapshots, event logs, signups, and posting scouting from a signup' },
+  // The officer side of the Feuds page. Players, notes, parties, Caller and
+  // the screenshot sync are open to every member (/api/feuds).
+  { key: 'feuds', label: 'Feuds', hint: 'Add, rename and remove guilds; edit the dropdown lists; tick Include and Priority; post scouting reports' },
   { key: 'gear', label: 'Gear Levels', hint: 'Guild-wide gear level table' },
   { key: 'names', label: 'Merge Names', hint: 'Reconcile in-game names to players' },
   { key: 'schedule', label: 'Event Schedule', hint: 'Recurring event schedule' },
@@ -79,15 +82,14 @@ const ROUTE_PERMISSIONS = [
   // carve-out as /loa/unavailable above, and for the same reason: a parties
   // officer has to be able to read it. The sort below puts this first.
   { prefix: '/signups/by-occasion', permission: 'parties' },
-  // Posting a scouting report is part of setting up a night — the opponent is
-  // set on the signup — so it goes with signups rather than a new key that
-  // would start out granted to nobody.
-  { prefix: '/scouting', permission: 'attendance' },
-  // Which guilds are on the Feuds page. The same officers set a night's
-  // opponent and post the scouting report built from that page, so it goes
-  // with them rather than a new key that would start out granted to nobody.
-  // Players, notes and parties on it are member routes (/api/feuds).
-  { prefix: '/feuds', permission: 'attendance' },
+  // Posting a scouting report: from the Feuds page by whoever runs Feuds, and
+  // from a signup by whoever runs signups and set its opponent. Either will
+  // do — the post only shows what's on the Feuds page.
+  { prefix: '/scouting', permission: ['feuds', 'attendance'] },
+  // The Feuds page's officer side: which guilds are on it, the dropdown lists.
+  // (Include and Priority are member routes that check 'feuds' themselves.)
+  // Players, notes and parties are member routes (/api/feuds).
+  { prefix: '/feuds', permission: 'feuds' },
   // Which logged nights need VODs, and reviewing what came in. The same
   // officers take attendance, and who owes a VOD is read off it, so it goes
   // with them rather than a new key that would start out granted to nobody.
@@ -135,9 +137,9 @@ const ANY_PERMISSION_PATHS = ['/whoami', '/members', '/market-potentials'];
 
 const matches = (path, prefix) => path === prefix || path.startsWith(`${prefix}/`);
 
-// The capability a path needs: a permission key, ANY for the shared reads, or
-// null when nothing matches — null fails closed at the call site rather than
-// falling through as public.
+// The capability a path needs: a permission key, a list of keys any one of
+// which will do, ANY for the shared reads, or null when nothing matches —
+// null fails closed at the call site rather than falling through as public.
 const ANY = Symbol('any-permission');
 
 function permissionForPath(path) {
@@ -196,6 +198,19 @@ function userHas(user, permission) {
   return heldBy(user).includes(permission);
 }
 
+// May `user` use this /api/admin path? { ok, needed }: `needed` is the keys
+// the path's rule names (any one will do), or null when no rule matches,
+// which is a refusal. The one decision behind requireAdminArea, kept here so
+// it's testable without a session.
+function adminPathCheck(user, path) {
+  const rule = permissionForPath(path);
+  if (rule === ANY) return { ok: heldBy(user).length > 0, needed: null };
+  if (!rule) return { ok: false, needed: null };
+  const needed = Array.isArray(rule) ? rule : [rule];
+  const held = heldBy(user);
+  return { ok: needed.some((p) => held.includes(p)), needed };
+}
+
 // May `user` act on the record belonging to `targetId`? Their own, always; anyone
 // else's only with `permission`. The one rule behind every member route that
 // takes a :discordId — builds, shards, loot wishlist, gear screenshots — so it
@@ -237,6 +252,7 @@ module.exports = {
   invalidate,
   heldBy,
   userHas,
+  adminPathCheck,
   canActFor,
   supabase,
 };

@@ -8,7 +8,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { heldBy, userHas, ALL_PERMISSIONS } = require('../permissions');
+const { heldBy, userHas, adminPathCheck, permissionForPath, ALL_PERMISSIONS } = require('../permissions');
 
 const ALL = ALL_PERMISSIONS.map((p) => p.key);
 
@@ -34,5 +34,34 @@ describe('heldBy / userHas', () => {
     assert.deepEqual(heldBy({ id: '5', fullAccess: false, permissions: [] }), []);
     assert.ok(!userHas({ id: '6', fullAccess: true }, 'not.a.permission'));
     assert.ok(!userHas(null, 'builds'));
+  });
+});
+
+describe('adminPathCheck — the /api/admin gate', () => {
+  const holding = (...permissions) => ({ id: '7', fullAccess: false, permissions });
+
+  test('Feuds has its own key; an officer role holds it like every other', () => {
+    assert.ok(ALL.includes('feuds'));
+    assert.ok(userHas({ id: '8', fullAccess: true }, 'feuds'));
+  });
+
+  test("Feuds' officer routes take the feuds key, not attendance", () => {
+    assert.equal(adminPathCheck(holding('feuds'), '/feuds/abc').ok, true);
+    const att = adminPathCheck(holding('attendance'), '/feuds/abc');
+    assert.deepEqual([att.ok, att.needed], [false, ['feuds']]);
+  });
+
+  test('a scouting post takes feuds or attendance, either one', () => {
+    assert.deepEqual(permissionForPath('/scouting/post'), ['feuds', 'attendance']);
+    assert.equal(adminPathCheck(holding('feuds'), '/scouting/post').ok, true);
+    assert.equal(adminPathCheck(holding('attendance'), '/scouting/sheet').ok, true);
+    const other = adminPathCheck(holding('loot.awards'), '/scouting/post');
+    assert.deepEqual([other.ok, other.needed], [false, ['feuds', 'attendance']]);
+  });
+
+  test('a path with no rule is refused, and shared reads need some capability', () => {
+    assert.deepEqual(adminPathCheck(holding('feuds'), '/no-such-thing'), { ok: false, needed: null });
+    assert.equal(adminPathCheck(holding('feuds'), '/members').ok, true);
+    assert.equal(adminPathCheck(holding(), '/members').ok, false);
   });
 });

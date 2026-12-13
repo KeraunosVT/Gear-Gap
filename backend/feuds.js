@@ -1,7 +1,7 @@
 // backend/feuds.js — the Feuds page: enemy guilds the guild keeps notes on.
 //
 // A hand-kept list (migrations/26_feuds.sql). Officers add, rename and remove
-// a guild (./admin/feuds.js, behind 'attendance'); any member can then add its
+// a guild (./admin/feuds.js, behind 'feuds'); any member can then add its
 // players — name, class, notes — edit or remove anyone's, write the guild's
 // shared notes, and link players who usually play together into parties. A
 // player can be in more than one party.
@@ -14,10 +14,10 @@
 // items since migration 33), and three ticks: Include (migration 34) puts them
 // in the Discord post (./scouting.js), Priority (migration 31) lists them
 // first and in bold there, and Caller (migration 32) puts them under Caller.
-// Include and Priority are officers' calls ('attendance'): the member routes
-// refuse them from anyone else. Caller is anyone's. The class dropdowns use the class list
+// Include and Priority are Feuds officers' calls (the 'feuds' permission):
+// the member routes refuse them from anyone else. Caller is anyone's. The class dropdowns use the class list
 // below; Meta Item and Party Type use feud_choices, lists officers edit on the
-// page (setChoices, behind 'attendance' in ./admin/feuds.js). The roster can
+// page (setChoices, behind 'feuds' in ./admin/feuds.js). The roster can
 // also be synced from screenshots of the guild's member list (syncPlayers):
 // names not on file are added, with only a name, and players no longer in
 // the list are removed.
@@ -74,7 +74,7 @@ const NEEDS_MIGRATION_30 = 'The Feuds page needs migration 30 to be run first.';
 const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 34 (and 30 to 33, if they have not run) to be run first.';
 // The ticks only officers may change.
 const OFFICER_FLAGS = ['include', 'priority'];
-const isOfficer = (user) => userHas(user, 'attendance');
+const isOfficer = (user) => userHas(user, 'feuds');
 const MAX_META_ITEMS = 10;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

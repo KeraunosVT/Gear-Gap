@@ -289,15 +289,16 @@ function requireAdminArea(req, res, next) {
     const held = perms.heldBy(req.user);
     if (held.length === 0) return res.status(403).json({ error: 'Admin access required' });
 
-    const needed = perms.permissionForPath(req.path);
-    if (needed === perms.ANY) return next(); // shared reads: any capability will do
-    if (needed && held.includes(needed)) return next();
+    // Shared reads take any capability; a rule naming several keys takes any
+    // one of them. See permissions.js adminPathCheck.
+    const { ok, needed } = perms.adminPathCheck(req.user, req.path);
+    if (ok) return next();
 
     if (!needed) {
       console.warn(`No permission rule for admin path ${req.path} — denying.`);
       return res.status(403).json({ error: 'This action has no permission rule configured.' });
     }
-    return res.status(403).json({ error: `You don't have the "${needed}" permission.` });
+    return res.status(403).json({ error: `You don't have the "${needed.join('" or "')}" permission.` });
   });
 }
 
