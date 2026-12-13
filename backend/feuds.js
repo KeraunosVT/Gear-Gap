@@ -10,8 +10,9 @@
 // they had at the time; the page shows the name.
 //
 // A player has a name, and optionally a class, a swap class, a meta item, a
-// party type and notes (migration 30), and a Priority tick (migration 31):
-// the Discord post (./scouting.js) lists only ticked players. The class dropdowns use the class list
+// party type and notes (migration 30), a Priority tick (migration 31) — the
+// Discord post (./scouting.js) lists only ticked players — and a Caller tick
+// (migration 32), which puts them under Caller in that post. The class dropdowns use the class list
 // below; Meta Item and Party Type use feud_choices, lists officers edit on the
 // page (setChoices, behind 'attendance' in ./admin/feuds.js). Players
 // can also be added in bulk, from names read off a screenshot of the guild's
@@ -59,13 +60,13 @@ const CLASS_BY_LOWER = byLower(CLASS_NAMES);
 
 const NEEDS_MIGRATION = 'The Feuds page needs migration 26 to be run first.';
 const NEEDS_MIGRATION_30 = 'The Feuds page needs migration 30 to be run first.';
-// A player column that isn't there: 31's priority, or 30's columns on a
-// database that has neither.
-const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 31 (and 30, if it has not run) to be run first.';
+// A player column that isn't there: 32's caller, or an earlier one's on a
+// database that is further behind.
+const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 32 (and 30 and 31, if they have not run) to be run first.';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GUILD_COLUMNS = 'id, name, notes, notes_updated_by_name, notes_updated_at, created_by_name, created_at';
-const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_item, party_type, priority, notes, created_by_name, created_at, updated_by_name, updated_at';
+const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_item, party_type, priority, caller, notes, created_by_name, created_at, updated_by_name, updated_at';
 const PARTY_COLUMNS = 'id, guild_id, name, created_by_name, created_at';
 
 function httpError(status, message, extra = {}) {
@@ -108,8 +109,8 @@ function sameMoment(a, b) {
 
 // Postgres's "no such table", or PostgREST's word for the same thing.
 const isMissingTable = (err) => Boolean(err) && (err.code === '42P01' || err.code === 'PGRST205');
-// The same for a column: what a read or a write naming migration 30's or 31's
-// columns gets before it has run.
+// The same for a column: what a read or a write naming a column from migration
+// 30, 31 or 32 gets before it has run.
 const isMissingColumn = (err) => Boolean(err) && (err.code === '42703' || err.code === 'PGRST204');
 const isUniqueViolation = (err) => Boolean(err) && err.code === '23505';
 
@@ -350,8 +351,9 @@ function createFeuds(supabase) {
       out.party_type = cleanChoice(input.party_type, lookups.party_type, 'Pick a party type from the list.');
     }
     if (!partial || input.notes !== undefined) out.notes = cleanNotes(input.notes, MAX_PLAYER_NOTES);
-    // Only a real true ticks it.
+    // Only a real true ticks either.
     if (!partial || input.priority !== undefined) out.priority = input.priority === true;
+    if (!partial || input.caller !== undefined) out.caller = input.caller === true;
     return out;
   }
 
@@ -552,7 +554,7 @@ const scanUpload = multer({
 });
 
 // The error a route answers with: the rule's own message and status, "needs
-// migration 26" for a missing table, "needs migration 31" for a missing column,
+// migration 26" for a missing table, "needs migration 32" for a missing column,
 // and a plain failure for anything else.
 function sendError(res, err, fallback) {
   if (isMissingTable(err)) return res.status(503).json({ error: NEEDS_MIGRATION });

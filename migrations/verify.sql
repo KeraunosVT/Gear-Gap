@@ -460,6 +460,13 @@ select '31 · feud_players.priority',
         where table_schema = 'public' and table_name = 'feud_players' and column_name = 'priority') = 1
 union all
 
+-- ── 32_feud_player_caller ───────────────────────────────────────────────────
+-- Every Feuds player read names it; the Discord post's Caller line reads it.
+select '32 · feud_players.caller',
+       (select count(*) from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players' and column_name = 'caller') = 1
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

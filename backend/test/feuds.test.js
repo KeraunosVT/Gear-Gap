@@ -203,6 +203,17 @@ describe('players — any member', () => {
     assert.equal(playerNamed(odd.body.guild, 'One').priority, false);
   });
 
+  test('caller starts off and is ticked on its own, like priority', async () => {
+    const g = await addGuild();
+    const { body } = await addPlayer(g.id, { name: 'One', caller: true });
+    const one = playerNamed(body.guild, 'One');
+    assert.deepEqual([one.caller, one.priority], [true, false]);
+    const res = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { caller: false });
+    assert.equal(playerNamed(res.body.guild, 'One').caller, false);
+    const bare = await addPlayer(g.id, { name: 'Two' });
+    assert.equal(playerNamed(bare.body.guild, 'Two').caller, false);
+  });
+
   test('players added in bulk are off priority unless sent ticked', async () => {
     const g = await addGuild();
     const res = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One', priority: true }, { name: 'Two' }] });

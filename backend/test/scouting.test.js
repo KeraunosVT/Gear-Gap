@@ -2,8 +2,9 @@
 // page, and the buttons that send it.
 //
 // The claims worth holding:
-//   - the post carries what members wrote: the guild notes, every player with
-//     class and notes, and the usual parties by name;
+//   - the post is three areas — Interests, Feuds, Notes — with each ticked
+//     Priority player under the group for their class (Other if none fits),
+//     callers under Caller, and who carries each meta item under Notes;
 //   - a guild with nothing on file says so rather than posting an empty embed;
 //   - a signup's opponent is looked up on the Feuds page ignoring case and
 //     spacing, and one that isn't there is refused, not posted blank.
@@ -50,106 +51,124 @@ const { createFakeDb } = require('./fakeFeudsDb');
 const inMinutes = (m) => new Date(Date.now() + m * 60_000).toISOString();
 
 // Ticked Priority unless a test says otherwise: only ticked players are posted.
-const player = (id, name, cls, notes = '', priority = true) => ({ id, name, class: cls, notes, priority });
+const player = (id, name, cls, extra = {}) => ({ id, name, class: cls, notes: '', priority: true, ...extra });
 const GUILD = {
   id: 'g1',
   name: 'Iron Vow',
   notes: 'Heavy on ranged.\nTheir caller pushes left early.',
   players: [
-    player('p1', 'Alpha', 'Scout', 'Main caller.'),
-    player('p2', 'Bravo', 'Templar', 'Healer — focus them.'),
-    player('p3', 'Charlie', 'Scout'),
+    player('p1', 'Alpha', 'Steelheart', { caller: true, notes: 'Main caller.' }),
+    player('p2', 'Bravo', 'Oracle', { swap_class: 'Seeker', meta_item: 'Gravity' }),
+    player('p3', 'Charlie', 'Scout', { meta_item: 'Fear Wand', party_type: 'Kill Squad' }),
+    player('p4', 'Delta', 'Gladiator', { meta_item: 'Gravity' }),
+    player('p5', 'Echo', 'Paladin'),
+    player('p6', 'Foxtrot', 'Scout', { priority: false }),
   ],
   parties: [{ name: 'Ridge group', player_ids: ['p1', 'p3'] }],
 };
+const META = ['Fear Wand', 'Gravity', 'Ramux GS'];
+const fieldsOf = (embed) => embed.fields.map((f) => [f.name, f.value]);
+const embedChars = (embeds) => embeds.reduce((n, e) => n + (e.author?.name || '').length + e.title.length
+  + (e.description || '').length + (e.footer?.text || '').length
+  + e.fields.reduce((m, f) => m + f.name.length + f.value.length, 0), 0);
 
 describe('buildScoutingPost', () => {
-  test('carries the guild notes, the class mix, every player and the parties', () => {
-    const [embed] = buildScoutingPost({ guild: GUILD }).embeds;
-    assert.equal(embed.title, '🔭 Scouting: Iron Vow');
-    assert.equal(embed.description, 'Heavy on ranged.\nTheir caller pushes left early.');
-    assert.deepEqual(embed.fields.map((f) => f.name), ['Classes', 'Priority players (3)', 'Usual parties']);
-    assert.equal(embed.fields[0].value, '2 Scout · 1 Templar');
-    assert.deepEqual(embed.fields[1].value.split('\n'), [
-      '**Alpha** · Scout — Main caller.',
-      '**Bravo** · Templar — Healer — focus them.',
-      '**Charlie** · Scout',
-    ]);
-    assert.equal(embed.fields[2].value, '**Ridge group** — Alpha, Charlie');
-    assert.equal(embed.footer.text, 'From the Feuds page');
+  test('three areas: Interests, Feuds, Notes, in that order', () => {
+    const { embeds } = buildScoutingPost({ guild: GUILD, metaItems: META });
+    assert.deepEqual(embeds.map((e) => e.title), ['Interests', 'Feuds', 'Notes']);
+    assert.equal(embeds[0].author.name, '🔭 Scouting: Iron Vow');
   });
 
-  test('a player in two parties is named in both', () => {
-    const guild = { ...GUILD, parties: [...GUILD.parties, { name: 'Front line', player_ids: ['p1', 'p2'] }] };
-    const parties = buildScoutingPost({ guild }).embeds[0].fields[2].value.split('\n');
-    assert.deepEqual(parties, ['**Ridge group** — Alpha, Charlie', '**Front line** — Alpha, Bravo']);
-  });
-
-  test('a player shows whichever of swap class, meta item and party type are filled; no class is counted apart', () => {
-    const guild = {
-      ...GUILD,
-      players: [
-        { ...player('p1', 'Alpha', 'Scout'), swap_class: 'Ranger', meta_item: 'Big_Bow', party_type: 'Frontline' },
-        { ...player('p2', 'Bravo', null), party_type: 'Bomb' },
-        player('p3', 'Charlie', null, 'Seen at Ridge.'),
-      ],
-      parties: [],
-    };
-    const [embed] = buildScoutingPost({ guild }).embeds;
-    assert.equal(embed.fields[0].value, '1 Scout · 2 class unknown');
-    assert.deepEqual(embed.fields[1].value.split('\n'), [
-      '**Alpha** · Scout / Ranger · Big\\_Bow · Frontline',
-      '**Bravo** · Bomb',
-      '**Charlie** — Seen at Ridge.',
+  test('Interests: callers, then tanks and healers by class; a caller is under their class too', () => {
+    const [interests] = buildScoutingPost({ guild: GUILD, metaItems: META }).embeds;
+    assert.deepEqual(fieldsOf(interests), [
+      ['Caller (1)', '**Alpha** · Steelheart — Main caller.'],
+      ['Tanks (Steelhearts) (1)', '**Alpha** — Main caller.'],
+      ['Healer/Supports (1)', '**Bravo** · Oracle / Seeker'],
     ]);
   });
 
-  test('only players ticked Priority are posted: the list, the class count and the parties', () => {
-    const guild = {
-      ...GUILD,
-      players: [
-        player('p1', 'Alpha', 'Scout'),
-        player('p2', 'Bravo', 'Templar', 'Healer.', false),
-        player('p3', 'Charlie', 'Scout', '', false),
-      ],
-      parties: [{ name: 'Ridge group', player_ids: ['p1', 'p2'] }, { name: 'Back line', player_ids: ['p2', 'p3'] }],
-    };
-    const [embed] = buildScoutingPost({ guild }).embeds;
-    assert.deepEqual(embed.fields.map((f) => [f.name, f.value]), [
-      ['Classes', '1 Scout'],
-      ['Priority players (1)', '**Alpha** · Scout'],
-      ['Usual parties', '**Ridge group** — Alpha'],
+  test('Feuds: each group by class, and Other for any class no group names; unticked players are left out', () => {
+    const [, feuds] = buildScoutingPost({ guild: GUILD, metaItems: META }).embeds;
+    assert.deepEqual(fieldsOf(feuds), [
+      ['Sprayers (1)', '**Charlie** · Kill Squad'],
+      ['Glad (1)', '**Delta**'],
+      ['Other (1)', '**Echo** · Paladin'],
     ]);
+    assert.ok(!JSON.stringify(feuds).includes('Foxtrot'));
   });
 
-  test('players on file but none ticked: the post says how to pick them', () => {
-    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', '', false)], parties: [] };
-    const [embed] = buildScoutingPost({ guild }).embeds;
-    assert.match(embed.description, /No priority players ticked yet/);
-    assert.deepEqual(embed.fields, []);
+  test('every group takes the classes it was given', () => {
+    const cases = [
+      ['Steelheart', 'Tanks (Steelhearts)'], ['Warden', 'Tanks (Warden)'], ['Crusader', 'Tank (Crusader)'],
+      ['Oracle', 'Healer/Supports'], ['Seeker', 'Healer/Supports'], ['Ranger', 'Healer/Supports'],
+      ['Scout', 'Sprayers'], ['Enigma', 'Range'], ['Spellblade', 'Range'], ['Lunarch', 'Range'],
+      ['Predator', 'Predator'], ['Gladiator', 'Glad'], ['Shadowdancer', 'Shadow Dancers'], ['Ravager', 'Rav'],
+      ['Scorpion', 'Scorps/Infil'], ['Infiltrator', 'Scorps/Infil'], ['Templar', 'Other'], [null, 'Other'],
+    ];
+    for (const [cls, group] of cases) {
+      const { embeds } = buildScoutingPost({ guild: { ...GUILD, players: [player('p', 'Solo', cls)] } });
+      const names = embeds.slice(0, 2).flatMap((e) => e.fields.map((f) => f.name));
+      assert.deepEqual(names, [`${group} (1)`], `${cls}`);
+    }
+  });
+
+  test('a group with several players uses its plural name', () => {
+    const guild = { ...GUILD, players: [player('a', 'A', 'Predator'), player('b', 'B', 'Predator'), player('c', 'C', 'Ravager'), player('d', 'D', 'Ravager')] };
+    const [, feuds] = buildScoutingPost({ guild }).embeds;
+    assert.deepEqual(feuds.fields.map((f) => f.name), ['Predators (2)', 'Ravs (2)']);
+  });
+
+  test('Notes: the guild notes, then who carries each meta item in the list order', () => {
+    const [, , notes] = buildScoutingPost({ guild: GUILD, metaItems: META, house: 'For The Plot' }).embeds;
+    assert.equal(notes.description, 'Heavy on ranged.\nTheir caller pushes left early.');
+    assert.deepEqual(fieldsOf(notes), [
+      ['Fear Wand (1)', '**Charlie** · Scout'],
+      ['Gravity (2)', '**Bravo** · Oracle / Seeker\n**Delta** · Gladiator'],
+    ]);
+    assert.equal(notes.footer.text, 'From the Feuds page · For The Plot');
+  });
+
+  test('a meta item no longer on the list still shows, after the listed ones', () => {
+    const guild = { ...GUILD, players: [player('a', 'A', 'Scout', { meta_item: 'Old Bow' }), player('b', 'B', 'Scout', { meta_item: 'Ramux GS' })] };
+    const [, , notes] = buildScoutingPost({ guild, metaItems: META }).embeds;
+    assert.deepEqual(notes.fields.map((f) => f.name), ['Ramux GS (1)', 'Old Bow (1)']);
+  });
+
+  test('players on file but none ticked: Interests says how to pick them', () => {
+    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', { priority: false })] };
+    const { embeds } = buildScoutingPost({ guild });
+    assert.match(embeds[0].description, /No priority players ticked yet/);
+    assert.ok(embeds.every((e) => e.fields.length === 0));
+    assert.equal(embeds[2].description, 'No guild notes yet.');
   });
 
   test('a guild with nothing on file says so', () => {
-    const [embed] = buildScoutingPost({ guild: { id: 'g', name: 'New Kids', notes: '', players: [], parties: [] } }).embeds;
-    assert.match(embed.description, /Nothing on file for them yet/);
-    assert.deepEqual(embed.fields, []);
+    const { embeds } = buildScoutingPost({ guild: { id: 'g', name: 'New Kids', notes: '', players: [], parties: [] } });
+    assert.match(embeds[0].description, /Nothing on file for them yet/);
+  });
+
+  test('an area none of the ticked players fall into says so rather than posting empty', () => {
+    const guild = { ...GUILD, players: [player('p1', 'Alpha', 'Scout')] };
+    const [interests] = buildScoutingPost({ guild }).embeds;
+    assert.equal(interests.description, 'None of their priority players here.');
   });
 
   test('long player notes are cut to one short line', () => {
-    const guild = { ...GUILD, players: [player('p1', 'Alpha', 'Scout', `first line\n${'x'.repeat(300)}`)], parties: [] };
-    const line = buildScoutingPost({ guild }).embeds[0].fields[1].value;
+    const guild = { ...GUILD, players: [player('p1', 'Alpha', 'Scout', { notes: `first line\n${'x'.repeat(300)}` })] };
+    const line = buildScoutingPost({ guild }).embeds[1].fields[0].value;
     assert.ok(!line.includes('\n'), 'one line per player');
     assert.ok(line.endsWith('…'));
     assert.ok(line.length < 160);
   });
 
-  test('the event line uses Discord timestamps and leads; names are escaped', () => {
+  test('the event line uses Discord timestamps and leads Interests; names are escaped', () => {
     const startsAt = '2026-11-07T01:00:00.000Z';
     const unix = Date.parse(startsAt) / 1000;
-    const guild = { ...GUILD, players: [player('p1', 'x_Slayer_x', 'Scout')], parties: [] };
-    const [embed] = buildScoutingPost({ guild, event: { title: 'Guild War', startsAt } }).embeds;
-    assert.equal(embed.description.split('\n')[0], `**Guild War** · <t:${unix}:F> · <t:${unix}:R>`);
-    assert.match(embed.fields[1].value, /\*\*x\\_Slayer\\_x\*\*/);
+    const guild = { ...GUILD, players: [player('p1', 'x_Slayer_x', 'Scout')] };
+    const { embeds } = buildScoutingPost({ guild, event: { title: 'Guild War', startsAt } });
+    assert.equal(embeds[0].description.split('\n')[0], `**Guild War** · <t:${unix}:F> · <t:${unix}:R>`);
+    assert.match(embeds[1].fields[0].value, /\*\*x\\_Slayer\\_x\*\*/);
   });
 
   test("the officer's note is the message text; none means none", () => {
@@ -157,22 +176,26 @@ describe('buildScoutingPost', () => {
     assert.equal(buildScoutingPost({ guild: GUILD }).content, undefined);
   });
 
-  test('links the Feuds page only when given an absolute URL, and brands the footer', () => {
-    assert.equal(buildScoutingPost({ guild: GUILD }).embeds[0].url, undefined);
-    const [embed] = buildScoutingPost({ guild: GUILD, pageUrl: 'https://x.test/war-record/feuds/g1', house: 'For The Plot' }).embeds;
-    assert.equal(embed.url, 'https://x.test/war-record/feuds/g1');
-    assert.equal(embed.footer.text, 'From the Feuds page · For The Plot');
+  test('links the Feuds page from the header only when given an absolute URL', () => {
+    assert.equal(buildScoutingPost({ guild: GUILD }).embeds[0].author.url, undefined);
+    const [embed] = buildScoutingPost({ guild: GUILD, pageUrl: 'https://x.test/war-record/feuds/g1' }).embeds;
+    assert.equal(embed.author.url, 'https://x.test/war-record/feuds/g1');
   });
 
   test('stays inside Discord’s limits with a huge roster and long notes', () => {
-    const players = Array.from({ length: 200 }, (_, i) => player(`p${i}`, `Player${i}`, 'Scout', 'y'.repeat(100)));
-    const [embed] = buildScoutingPost({ guild: { ...GUILD, notes: 'n'.repeat(5000), players, parties: [] } }).embeds;
-    const total = embed.title.length + embed.description.length + embed.footer.text.length
-      + embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
-    assert.ok(embed.description.length <= 4096);
-    embed.fields.forEach((f) => assert.ok(f.value.length <= 1024, `${f.name} is ${f.value.length}`));
-    assert.ok(total <= 6000, `embed is ${total} characters`);
-    assert.match(embed.fields[1].value, /…and \d+ more$/);
+    const classes = ['Steelheart', 'Oracle', 'Scout', 'Enigma', 'Predator', 'Gladiator', 'Ravager', 'Templar'];
+    const players = Array.from({ length: 300 }, (_, i) => player(`p${i}`, `Player${i}`, classes[i % classes.length], {
+      notes: 'y'.repeat(100), meta_item: META[i % 3], caller: i % 10 === 0,
+    }));
+    const { embeds } = buildScoutingPost({ guild: { ...GUILD, notes: 'n'.repeat(5000), players }, metaItems: META });
+    embeds.forEach((e) => {
+      assert.ok((e.description || '').length <= 4096);
+      assert.ok(e.fields.length <= 25);
+      e.fields.forEach((f) => assert.ok(f.value.length <= 1024, `${f.name} is ${f.value.length}`));
+    });
+    const total = embedChars(embeds);
+    assert.ok(total <= 6000, `the message's embeds are ${total} characters`);
+    assert.match(embeds[1].fields[0].value, /…and \d+ more$/);
   });
 });
 
@@ -236,7 +259,8 @@ describe('POST /scouting/post', () => {
     scoutingChannel = null;
     db = createFakeDb({
       feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
-      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true }],
+      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true, meta_item: 'Gravity' }],
+      feud_choices: [{ id: '00000000-0000-4000-8000-0000000000c1', kind: 'meta_item', name: 'Gravity', position: 0 }],
       signup_events: [
         { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'iron   VOW', starts_at: inMinutes(40) },
         { id: 'stranger', title: 'Guild War', status: 'open', opponent_guild: 'Nobody Knows', starts_at: inMinutes(40) },
@@ -251,11 +275,12 @@ describe('POST /scouting/post', () => {
     assert.equal(res.body.enemy, 'Iron Vow', "the Feuds page's own spelling");
     assert.equal(posted.length, 1);
     assert.equal(posted[0].channelId, 'chan');
-    const [embed] = posted[0].payload.embeds;
-    assert.equal(embed.title, '🔭 Scouting: Iron Vow');
-    assert.match(embed.description, /^\*\*Guild War\*\* · <t:\d+:F>/);
-    assert.match(embed.description, /Heavy ranged\./);
-    assert.equal(embed.fields[1].value, '**Alpha** · Scout');
+    const [interests, feuds, notes] = posted[0].payload.embeds;
+    assert.equal(interests.author.name, '🔭 Scouting: Iron Vow');
+    assert.match(interests.description, /^\*\*Guild War\*\* · <t:\d+:F>/);
+    assert.deepEqual(feuds.fields, [{ name: 'Sprayers (1)', value: '**Alpha**' }]);
+    assert.equal(notes.description, 'Heavy ranged.');
+    assert.deepEqual(notes.fields, [{ name: 'Gravity (1)', value: '**Alpha** · Scout' }], 'the Meta Item list is read for the post');
   });
 
   test("an opponent who isn't on the Feuds page is refused, saying so", async () => {
