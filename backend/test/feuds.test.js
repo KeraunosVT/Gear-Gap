@@ -173,12 +173,12 @@ describe('players — any member', () => {
 
   test('swap class, meta item and party type are stored in the list’s spelling; off-list values are refused', async () => {
     const g = await addGuild();
-    const res = await addPlayer(g.id, { name: 'One', class: 'Scout', swap_class: 'ranger', meta_item: 'fear wand', party_type: 'KILL SQUAD' });
+    const res = await addPlayer(g.id, { name: 'One', class: 'Scout', swap_class: 'ranger', meta_items: ['fear wand', 'GRAVITY', 'Fear Wand'], party_type: 'KILL SQUAD' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const p = playerNamed(res.body.guild, 'One');
-    assert.deepEqual([p.class, p.swap_class, p.meta_item, p.party_type], ['Scout', 'Ranger', 'Fear Wand', 'Kill Squad']);
+    assert.deepEqual([p.class, p.swap_class, p.meta_items, p.party_type], ['Scout', 'Ranger', ['Fear Wand', 'Gravity'], 'Kill Squad']);
 
-    const bad = [{ swap_class: 'Wizard' }, { meta_item: 'Spoon' }, { party_type: 'Picnic' }];
+    const bad = [{ swap_class: 'Wizard' }, { meta_items: ['Gravity', 'Spoon'] }, { party_type: 'Picnic' }];
     for (const extra of bad) {
       const r = await addPlayer(g.id, { name: 'Two', ...extra });
       assert.equal(r.status, 400, JSON.stringify(extra));
@@ -223,12 +223,12 @@ describe('players — any member', () => {
 
   test('an edit can clear a dropdown with a blank, and leaves the ones it did not send', async () => {
     const g = await addGuild();
-    const { body } = await addPlayer(g.id, { name: 'One', class: 'Scout', meta_item: 'Gravity', party_type: 'Point Party' });
+    const { body } = await addPlayer(g.id, { name: 'One', class: 'Scout', meta_items: ['Gravity'], party_type: 'Point Party' });
     const id = playerNamed(body.guild, 'One').id;
-    const res = await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { meta_item: '', swap_class: 'Seeker' });
+    const res = await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { meta_items: [], swap_class: 'Seeker' });
     assert.equal(res.status, 200);
     const p = res.body.guild.players[0];
-    assert.deepEqual([p.class, p.swap_class, p.meta_item, p.party_type], ['Scout', 'Seeker', null, 'Point Party']);
+    assert.deepEqual([p.class, p.swap_class, p.meta_items, p.party_type], ['Scout', 'Seeker', [], 'Point Party']);
   });
 
   test('the same name can be on two different guilds', async () => {
@@ -504,8 +504,8 @@ describe('the dropdown lists — officers only', () => {
     assert.equal(db.tables.feud_choices.find((c) => c.name === 'Tevent Sword').created_by_name, 'Officer A');
 
     const g = await addGuild();
-    assert.equal((await addPlayer(g.id, { name: 'One', meta_item: 'tevent sword' })).status, 200);
-    assert.equal((await addPlayer(g.id, { name: 'Two', meta_item: 'Fear Wand' })).status, 400, 'removed from the list');
+    assert.equal((await addPlayer(g.id, { name: 'One', meta_items: ['tevent sword'] })).status, 200);
+    assert.equal((await addPlayer(g.id, { name: 'Two', meta_items: ['Fear Wand'] })).status, 400, 'removed from the list');
   });
 
   test('renaming a choice renames it on every player who had it; removing one leaves players as they were', async () => {
@@ -520,6 +520,28 @@ describe('the dropdown lists — officers only', () => {
     assert.equal(playerNamed(body.guild, 'One').party_type, 'Dive Squad');
     assert.equal(playerNamed(body.guild, 'Two').party_type, 'Melee Party');
     assert.deepEqual(await listOf('meta_item').then((l) => l.map((c) => c.name)), OPTIONS.metaItems, 'the other list is untouched');
+  });
+
+  test('renaming a meta item renames it in every player’s list; removing one leaves it on players, still editable', async () => {
+    const g = await addGuild();
+    await addPlayer(g.id, { name: 'One', meta_items: ['Gravity', 'Fear Wand'] });
+    await addPlayer(g.id, { name: 'Two', meta_items: ['Ramux GS'] });
+    const list = await listOf('meta_item');
+    const items = list.filter((c) => c.name !== 'Fear Wand')
+      .map((c) => (c.name === 'Gravity' ? { id: c.id, name: 'Gravity Staff' } : c));
+    assert.equal((await save('meta_item', items)).status, 200);
+    const { body } = await call('GET', `/api/feuds/${g.id}`);
+    const one = playerNamed(body.guild, 'One');
+    assert.deepEqual(one.meta_items, ['Gravity Staff', 'Fear Wand']);
+    assert.deepEqual(playerNamed(body.guild, 'Two').meta_items, ['Ramux GS']);
+
+    // Fear Wand is off the list but One keeps it through an edit that adds another item.
+    const res = await call('PATCH', `/api/feuds/${g.id}/players/${one.id}`, { meta_items: ['Gravity Staff', 'Fear Wand', 'Ramux GS'] });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(playerNamed(res.body.guild, 'One').meta_items, ['Gravity Staff', 'Fear Wand', 'Ramux GS']);
+    // ...but nobody new can be given it.
+    const two = playerNamed(body.guild, 'Two');
+    assert.equal((await call('PATCH', `/api/feuds/${g.id}/players/${two.id}`, { meta_items: ['Fear Wand'] })).status, 400);
   });
 
   test('blank or repeated names, an unknown list, or an id that is gone are refused, changing nothing', async () => {

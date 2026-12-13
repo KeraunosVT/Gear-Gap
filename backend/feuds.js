@@ -10,7 +10,8 @@
 // they had at the time; the page shows the name.
 //
 // A player has a name, and optionally a class, a swap class, a meta item, a
-// party type and notes (migration 30), a Priority tick (migration 31) — the
+// party type and notes (migration 30; a player carries any number of meta
+// items since migration 33), a Priority tick (migration 31) — the
 // Discord post (./scouting.js) lists only ticked players — and a Caller tick
 // (migration 32), which puts them under Caller in that post. The class dropdowns use the class list
 // below; Meta Item and Party Type use feud_choices, lists officers edit on the
@@ -49,7 +50,8 @@ const CLASS_NAMES = [...new Set(Object.values(weaponClasses))].sort((a, b) => a.
 // The officer-kept dropdown lists (feud_choices.kind), with the player column
 // each fills and the words its messages use.
 const CHOICE_KINDS = {
-  meta_item: { column: 'meta_item', listKey: 'meta_items', label: 'meta item' },
+  // meta_items is an array on the player: renaming a choice replaces it in place.
+  meta_item: { column: 'meta_items', listKey: 'meta_items', label: 'meta item', array: true },
   party_type: { column: 'party_type', listKey: 'party_types', label: 'party type' },
 };
 const MAX_CHOICES = 50;
@@ -60,13 +62,14 @@ const CLASS_BY_LOWER = byLower(CLASS_NAMES);
 
 const NEEDS_MIGRATION = 'The Feuds page needs migration 26 to be run first.';
 const NEEDS_MIGRATION_30 = 'The Feuds page needs migration 30 to be run first.';
-// A player column that isn't there: 32's caller, or an earlier one's on a
+// A player column that isn't there: 33's meta_items, or an earlier one's on a
 // database that is further behind.
-const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 32 (and 30 and 31, if they have not run) to be run first.';
+const NEEDS_MIGRATION_COLUMNS = 'The Feuds page needs migration 33 (and 30 to 32, if they have not run) to be run first.';
+const MAX_META_ITEMS = 10;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GUILD_COLUMNS = 'id, name, notes, notes_updated_by_name, notes_updated_at, created_by_name, created_at';
-const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_item, party_type, priority, caller, notes, created_by_name, created_at, updated_by_name, updated_at';
+const PLAYER_COLUMNS = 'id, guild_id, name, class, swap_class, meta_items, party_type, priority, caller, notes, created_by_name, created_at, updated_by_name, updated_at';
 const PARTY_COLUMNS = 'id, guild_id, name, created_by_name, created_at';
 
 function httpError(status, message, extra = {}) {
@@ -110,7 +113,7 @@ function sameMoment(a, b) {
 // Postgres's "no such table", or PostgREST's word for the same thing.
 const isMissingTable = (err) => Boolean(err) && (err.code === '42P01' || err.code === 'PGRST205');
 // The same for a column: what a read or a write naming a column from migration
-// 30, 31 or 32 gets before it has run.
+// 30 to 33 gets before it has run.
 const isMissingColumn = (err) => Boolean(err) && (err.code === '42703' || err.code === 'PGRST204');
 const isUniqueViolation = (err) => Boolean(err) && err.code === '23505';
 
@@ -315,9 +318,7 @@ function createFeuds(supabase) {
       const { error } = await supabase.from('feud_choices').update({ name: w.name, position: w.position }).eq('id', w.id);
       if (isUniqueViolation(error)) throw httpError(409, `Two names swapped places. Save one rename, then the other.`);
       if (error) throw error;
-      if (before.name !== w.name) {
-        check(await supabase.from('feud_players').update({ [spec.column]: w.name }).eq(spec.column, before.name));
-      }
+      if (before.name !== w.name) await renameOnPlayers(spec, before.name, w.name);
     }
 
     const fresh = wanted.filter((w) => !w.id);
@@ -332,7 +333,40 @@ function createFeuds(supabase) {
     return getOptions();
   }
 
-  function playerFields(input, { partial = false, lookups } = {}) {
+  // A renamed choice, renamed on every player who has it.
+  async function renameOnPlayers(spec, from, to) {
+    if (!spec.array) {
+      check(await supabase.from('feud_players').update({ [spec.column]: to }).eq(spec.column, from));
+      return;
+    }
+    const rows = await fetchAll(() => supabase.from('feud_players').select(`id, ${spec.column}`)
+      .contains(spec.column, [from]).order('id'), { label: 'players with that choice' });
+    for (const row of rows) {
+      const next = [...new Set(row[spec.column].map((v) => (v === from ? to : v)))];
+      check(await supabase.from('feud_players').update({ [spec.column]: next }).eq('id', row.id));
+    }
+  }
+
+  // The meta items a player carries: each on the list, in the list's spelling,
+  // once, at most MAX_META_ITEMS. `keep` holds items the player already has,
+  // which stay allowed after they come off the list, so editing a player
+  // doesn't force dropping one.
+  function cleanMetaItems(v, lookup, keep = []) {
+    const raw = Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);
+    const kept = new Map(keep.map((k) => [String(k).toLowerCase(), k]));
+    const out = [];
+    for (const item of raw) {
+      const s = String(item ?? '').trim();
+      if (!s) continue;
+      const hit = lookup.get(s.toLowerCase()) || kept.get(s.toLowerCase());
+      if (!hit) throw httpError(400, 'Pick meta items from the list.');
+      if (!out.includes(hit)) out.push(hit);
+    }
+    if (out.length > MAX_META_ITEMS) throw httpError(400, `A player can carry at most ${MAX_META_ITEMS} meta items.`);
+    return out;
+  }
+
+  function playerFields(input, { partial = false, lookups, keepMeta = [] } = {}) {
     const out = {};
     if (!partial || input.name !== undefined) {
       const name = cleanLine(input.name, MAX_PLAYER_NAME);
@@ -344,9 +378,7 @@ function createFeuds(supabase) {
     if (!partial || input.swap_class !== undefined) {
       out.swap_class = cleanChoice(input.swap_class, CLASS_BY_LOWER, 'Pick a swap class from the list.');
     }
-    if (!partial || input.meta_item !== undefined) {
-      out.meta_item = cleanChoice(input.meta_item, lookups.meta_item, 'Pick a meta item from the list.');
-    }
+    if (!partial || input.meta_items !== undefined) out.meta_items = cleanMetaItems(input.meta_items, lookups.meta_item, keepMeta);
     if (!partial || input.party_type !== undefined) {
       out.party_type = cleanChoice(input.party_type, lookups.party_type, 'Pick a party type from the list.');
     }
@@ -415,7 +447,14 @@ function createFeuds(supabase) {
   async function updatePlayer(guildId, playerId, input, user) {
     const guild = await guildRow(guildId);
     if (!UUID_RE.test(String(playerId || ''))) throw httpError(404, 'That player has been removed.');
-    const fields = playerFields(input || {}, { partial: true, lookups: await choiceLookups() });
+    let keepMeta = [];
+    if (input?.meta_items !== undefined) {
+      const current = check(await supabase.from('feud_players').select('meta_items')
+        .eq('id', String(playerId)).eq('guild_id', guild.id).maybeSingle());
+      if (!current) throw httpError(404, 'That player has been removed.');
+      keepMeta = current.meta_items || [];
+    }
+    const fields = playerFields(input || {}, { partial: true, lookups: await choiceLookups(), keepMeta });
     if (!Object.keys(fields).length) return getGuild(guild.id);
     const by = who(user);
     const { data, error } = await supabase.from('feud_players')
@@ -554,7 +593,7 @@ const scanUpload = multer({
 });
 
 // The error a route answers with: the rule's own message and status, "needs
-// migration 26" for a missing table, "needs migration 32" for a missing column,
+// migration 26" for a missing table, "needs migration 33" for a missing column,
 // and a plain failure for anything else.
 function sendError(res, err, fallback) {
   if (isMissingTable(err)) return res.status(503).json({ error: NEEDS_MIGRATION });

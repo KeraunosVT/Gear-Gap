@@ -111,14 +111,15 @@ function groupFields(groups, players) {
 }
 
 // One field per meta item that a ticked player carries, in the order of the
-// Meta Item list; an item no longer on the list goes after, A–Z.
+// Meta Item list; an item no longer on the list goes after, A–Z. A player
+// with several is under each.
 function metaFields(players, metaItems) {
   const order = new Map(metaItems.map((m, i) => [m, i]));
   const byItem = new Map();
-  players.filter((p) => p.meta_item).forEach((p) => {
-    if (!byItem.has(p.meta_item)) byItem.set(p.meta_item, []);
-    byItem.get(p.meta_item).push(p);
-  });
+  players.forEach((p) => (p.meta_items || []).forEach((item) => {
+    if (!byItem.has(item)) byItem.set(item, []);
+    byItem.get(item).push(p);
+  }));
   return [...byItem.keys()]
     .sort((a, b) => ((order.get(a) ?? Infinity) - (order.get(b) ?? Infinity)) || a.localeCompare(b))
     .map((item) => {
@@ -137,7 +138,7 @@ function metaFields(players, metaItems) {
  * The post itself. Pure — no I/O — so the wording is testable.
  *
  * @param {object} guild  A Feuds guild as feuds.getGuild() returns it: name,
- *   notes, players [{ id, name, class, swap_class, meta_item, party_type,
+ *   notes, players [{ id, name, class, swap_class, meta_items, party_type,
  *   priority, caller, notes }]. Everything on a player but the name may be
  *   empty. Only players with priority true are posted.
  * @param {string[]} [metaItems]  The Meta Item list, for the Notes area's order.

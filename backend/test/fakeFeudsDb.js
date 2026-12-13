@@ -115,6 +115,7 @@ function createFakeDb(seed = {}, { missing = [] } = {}) {
         neq(col, v) { filters.push((r) => String(r[col]) !== String(v)); return q; },
         is(col, v) { filters.push((r) => (r[col] ?? null) === v); return q; },
         not(col, opName, v) { filters.push((r) => (r[col] ?? null) !== v); return q; },
+        contains(col, list) { filters.push((r) => Array.isArray(r[col]) && list.every((v) => r[col].includes(v))); return q; },
         in(col, list) { const set = new Set(list.map(String)); filters.push((r) => set.has(String(r[col]))); return q; },
         gt(col, v) { filters.push((r) => r[col] != null && Date.parse(r[col]) > Date.parse(v)); return q; },
         lte(col, v) { filters.push((r) => r[col] != null && Date.parse(r[col]) <= Date.parse(v)); return q; },

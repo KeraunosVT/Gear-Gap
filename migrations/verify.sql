@@ -467,6 +467,17 @@ select '32 · feud_players.caller',
         where table_schema = 'public' and table_name = 'feud_players' and column_name = 'caller') = 1
 union all
 
+-- ── 33_feud_player_meta_items ───────────────────────────────────────────────
+-- Every Feuds player read names it. An array: a player carries any number.
+select '33 · feud_players.meta_items is an array',
+       coalesce((select data_type = 'ARRAY' from information_schema.columns
+        where table_schema = 'public' and table_name = 'feud_players' and column_name = 'meta_items'), false)
+union all
+-- Copied into meta_items and cleared; nothing reads the old column now.
+select '33 · nothing left in the old feud_players.meta_item',
+       not exists (select 1 from feud_players where meta_item is not null)
+union all
+
 -- ── 12_lock_down_anon ───────────────────────────────────────────────────────
 -- These are standing checks, not one-offs: a table or function added by a
 -- LATER migration without the same treatment turns its row false. Re-running

@@ -58,9 +58,9 @@ const GUILD = {
   notes: 'Heavy on ranged.\nTheir caller pushes left early.',
   players: [
     player('p1', 'Alpha', 'Steelheart', { caller: true, notes: 'Main caller.' }),
-    player('p2', 'Bravo', 'Oracle', { swap_class: 'Seeker', meta_item: 'Gravity' }),
-    player('p3', 'Charlie', 'Scout', { meta_item: 'Fear Wand', party_type: 'Kill Squad' }),
-    player('p4', 'Delta', 'Gladiator', { meta_item: 'Gravity' }),
+    player('p2', 'Bravo', 'Oracle', { swap_class: 'Seeker', meta_items: ['Gravity'] }),
+    player('p3', 'Charlie', 'Scout', { meta_items: ['Fear Wand', 'Gravity'], party_type: 'Kill Squad' }),
+    player('p4', 'Delta', 'Gladiator', { meta_items: ['Gravity'] }),
     player('p5', 'Echo', 'Paladin'),
     player('p6', 'Foxtrot', 'Scout', { priority: false }),
   ],
@@ -119,18 +119,18 @@ describe('buildScoutingPost', () => {
     assert.deepEqual(feuds.fields.map((f) => f.name), ['Predators (2)', 'Ravs (2)']);
   });
 
-  test('Notes: the guild notes, then who carries each meta item in the list order', () => {
+  test('Notes: the guild notes, then who carries each meta item in the list order; a player with two is under both', () => {
     const [, , notes] = buildScoutingPost({ guild: GUILD, metaItems: META, house: 'For The Plot' }).embeds;
     assert.equal(notes.description, 'Heavy on ranged.\nTheir caller pushes left early.');
     assert.deepEqual(fieldsOf(notes), [
       ['Fear Wand (1)', '**Charlie** · Scout'],
-      ['Gravity (2)', '**Bravo** · Oracle / Seeker\n**Delta** · Gladiator'],
+      ['Gravity (3)', '**Bravo** · Oracle / Seeker\n**Charlie** · Scout\n**Delta** · Gladiator'],
     ]);
     assert.equal(notes.footer.text, 'From the Feuds page · For The Plot');
   });
 
   test('a meta item no longer on the list still shows, after the listed ones', () => {
-    const guild = { ...GUILD, players: [player('a', 'A', 'Scout', { meta_item: 'Old Bow' }), player('b', 'B', 'Scout', { meta_item: 'Ramux GS' })] };
+    const guild = { ...GUILD, players: [player('a', 'A', 'Scout', { meta_items: ['Old Bow'] }), player('b', 'B', 'Scout', { meta_items: ['Ramux GS'] })] };
     const [, , notes] = buildScoutingPost({ guild, metaItems: META }).embeds;
     assert.deepEqual(notes.fields.map((f) => f.name), ['Ramux GS (1)', 'Old Bow (1)']);
   });
@@ -185,7 +185,7 @@ describe('buildScoutingPost', () => {
   test('stays inside Discord’s limits with a huge roster and long notes', () => {
     const classes = ['Steelheart', 'Oracle', 'Scout', 'Enigma', 'Predator', 'Gladiator', 'Ravager', 'Templar'];
     const players = Array.from({ length: 300 }, (_, i) => player(`p${i}`, `Player${i}`, classes[i % classes.length], {
-      notes: 'y'.repeat(100), meta_item: META[i % 3], caller: i % 10 === 0,
+      notes: 'y'.repeat(100), meta_items: [META[i % 3], META[(i + 1) % 3]], caller: i % 10 === 0,
     }));
     const { embeds } = buildScoutingPost({ guild: { ...GUILD, notes: 'n'.repeat(5000), players }, metaItems: META });
     embeds.forEach((e) => {
@@ -259,7 +259,7 @@ describe('POST /scouting/post', () => {
     scoutingChannel = null;
     db = createFakeDb({
       feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
-      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true, meta_item: 'Gravity' }],
+      feud_players: [{ id: '00000000-0000-4000-8000-0000000000a1', guild_id: G1, name: 'Alpha', class: 'Scout', notes: '', priority: true, meta_items: ['Gravity'] }],
       feud_choices: [{ id: '00000000-0000-4000-8000-0000000000c1', kind: 'meta_item', name: 'Gravity', position: 0 }],
       signup_events: [
         { id: 'war', title: 'Guild War', status: 'open', opponent_guild: 'iron   VOW', starts_at: inMinutes(40) },
