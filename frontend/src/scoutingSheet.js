@@ -103,16 +103,15 @@ function message(ctx, x, y, w, text, color = C.mute) {
   return 14 + lines.length * 19;
 }
 
-// Interests or Feuds: Role | Player | Class | Party, a row per player, the
+// Interests or Feuds: Role | Player | Class, a row per player, the
 // group's label on its first row. A player's note is a small line under the
 // name.
 function rolesTable(ctx, x, y, title, color, groups, empty) {
   const w = COL_W;
   const cols = [
-    { label: 'Role', x: 12, w: 118 },
-    { label: 'Player', x: 136, w: 150 },
-    { label: 'Class', x: 292, w: 128 },
-    { label: 'Party', x: 426, w: w - 426 - 10 },
+    { label: 'Role', x: 12, w: 128 },
+    { label: 'Player', x: 148, w: 190 },
+    { label: 'Class', x: 346, w: w - 346 - 12 },
   ];
   cols.w = w;
   const rowH = (r) => (r.note ? 42 : 28);
@@ -154,7 +153,6 @@ function rolesTable(ctx, x, y, title, color, groups, empty) {
     ctx.font = font(13);
     ctx.fillStyle = C.ink;
     ctx.fillText(fit(ctx, r.class, cols[2].w), x + cols[2].x, cy + 19);
-    ctx.fillText(fit(ctx, r.party, cols[3].w), x + cols[3].x, cy + 19);
     cy += rowH(r);
   }));
   return h;

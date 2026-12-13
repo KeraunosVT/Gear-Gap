@@ -78,29 +78,30 @@ describe('buildScoutingSheet', () => {
   test('Interests: callers, then tanks and healers by class; a caller is under their class too', () => {
     const { interests } = buildScoutingSheet({ guild: GUILD, metaItems: META });
     assert.deepEqual(interests, [
-      { label: 'Caller', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', party: '', note: 'Main caller.' }] },
-      { label: 'Tanks (Steelhearts)', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', party: '', note: 'Main caller.' }] },
-      { label: 'Healer/Supports', rows: [{ name: 'Bravo', priority: false, class: 'Oracle / Seeker', party: '', note: '' }] },
+      { label: 'Caller', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', note: 'Main caller.' }] },
+      { label: 'Tanks', rows: [{ name: 'Alpha', priority: false, class: 'Steelheart', note: 'Main caller.' }] },
+      { label: 'Healer/Supports', rows: [{ name: 'Bravo', priority: false, class: 'Oracle / Seeker', note: '' }] },
     ]);
   });
 
   test('Feuds: each group by class, and Other for any class no group names; players not included are left out', () => {
     const { feuds } = buildScoutingSheet({ guild: GUILD, metaItems: META });
     assert.deepEqual(feuds, [
-      { label: 'Sprayers', rows: [{ name: 'Charlie', priority: false, class: 'Scout', party: 'Kill Squad', note: '' }] },
-      { label: 'Glad', rows: [{ name: 'Delta', priority: false, class: 'Gladiator', party: '', note: '' }] },
-      { label: 'Other', rows: [{ name: 'Echo', priority: false, class: 'Paladin', party: '', note: '' }] },
+      { label: 'Sprayers', rows: [{ name: 'Charlie', priority: false, class: 'Scout', note: '' }] },
+      { label: 'Melee', rows: [{ name: 'Delta', priority: false, class: 'Gladiator', note: '' }] },
+      { label: 'Other', rows: [{ name: 'Echo', priority: false, class: 'Paladin', note: '' }] },
     ]);
     assert.ok(!JSON.stringify(feuds).includes('Foxtrot'));
   });
 
   test('every group takes the classes it was given', () => {
     const cases = [
-      ['Steelheart', 'Tanks (Steelhearts)'], ['Warden', 'Tanks (Warden)'], ['Crusader', 'Tank (Crusader)'],
+      ['Steelheart', 'Tanks'], ['Warden', 'Tanks'], ['Crusader', 'Tanks'],
       ['Oracle', 'Healer/Supports'], ['Seeker', 'Healer/Supports'], ['Ranger', 'Healer/Supports'],
       ['Scout', 'Sprayers'], ['Enigma', 'Range'], ['Spellblade', 'Range'], ['Lunarch', 'Range'],
-      ['Predator', 'Predator'], ['Gladiator', 'Glad'], ['Shadowdancer', 'Shadow Dancers'], ['Ravager', 'Rav'],
-      ['Scorpion', 'Scorps/Infil'], ['Infiltrator', 'Scorps/Infil'], ['Templar', 'Other'], [null, 'Other'],
+      ['Predator', 'Melee'], ['Gladiator', 'Melee'], ['Shadowdancer', 'Melee'],
+      ['Ravager', 'Kill Squad'], ['Scorpion', 'Kill Squad'], ['Infiltrator', 'Kill Squad'],
+      ['Templar', 'Other'], [null, 'Other'],
     ];
     for (const [cls, group] of cases) {
       const sheet = buildScoutingSheet({ guild: { ...GUILD, players: [player('p', 'Solo', cls)] } });
@@ -118,11 +119,14 @@ describe('buildScoutingSheet', () => {
     assert.deepEqual(sprayers.rows.map((r) => [r.name, r.priority]), [['Max', true], ['Zed', true], ['Able', false], ['Cole', false]]);
   });
 
-  test('a group with several players uses its plural name; players are A–Z', () => {
-    const guild = { ...GUILD, players: [player('a', 'Zed', 'Predator'), player('b', 'amy', 'Predator'), player('c', 'C', 'Ravager'), player('d', 'D', 'Ravager')] };
-    const { feuds } = buildScoutingSheet({ guild });
-    assert.deepEqual(labels(feuds), ['Predators', 'Ravs']);
-    assert.deepEqual(feuds[0].rows.map((r) => r.name), ['amy', 'Zed']);
+  test('a group mixes its classes, players A–Z, each with their class; Caller is Callers when there are several', () => {
+    const guild = { ...GUILD, players: [
+      player('a', 'Zed', 'Shadowdancer'), player('b', 'amy', 'Gladiator'), player('c', 'Cy', 'Predator'),
+      player('d', 'Kai', 'Warden', { caller: true }), player('e', 'Lu', 'Crusader', { caller: true }),
+    ] };
+    const { interests, feuds } = buildScoutingSheet({ guild });
+    assert.deepEqual(labels(interests), ['Callers', 'Tanks']);
+    assert.deepEqual(feuds[0].rows.map((r) => [r.name, r.class]), [['amy', 'Gladiator'], ['Cy', 'Predator'], ['Zed', 'Shadowdancer']]);
   });
 
   test('meta items in the list order, each with who carries it; a player with two is under both', () => {
@@ -245,7 +249,7 @@ describe('the scouting routes', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.enemy, 'Iron Vow', "the Feuds page's own spelling");
     assert.equal(res.body.event.title, 'Guild War');
-    assert.deepEqual(res.body.sheet.feuds, [{ label: 'Sprayers', rows: [{ name: 'Alpha', priority: false, class: 'Scout', party: '', note: '' }] }]);
+    assert.deepEqual(res.body.sheet.feuds, [{ label: 'Sprayers', rows: [{ name: 'Alpha', priority: false, class: 'Scout', note: '' }] }]);
     assert.deepEqual(res.body.sheet.meta, [{ item: 'Gravity', players: ['Alpha'] }], 'the Meta Item list is read');
     assert.equal(res.body.sheet.notes, 'Heavy ranged.');
     assert.match(res.body.sheet.subtitle, /For The Plot/);

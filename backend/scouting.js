@@ -33,19 +33,14 @@ const NOTE_MAX = 1500;
 // `one`/`many` are the group's name for one player and for several.
 const INTERESTS = [
   { one: 'Caller', many: 'Callers', test: (p) => p.caller === true },
-  { one: 'Tanks (Steelhearts)', classes: ['Steelheart'] },
-  { one: 'Tanks (Warden)', classes: ['Warden'] },
-  { one: 'Tank (Crusader)', classes: ['Crusader'] },
+  { one: 'Tanks', classes: ['Steelheart', 'Warden', 'Crusader'] },
   { one: 'Healer/Supports', classes: ['Oracle', 'Seeker', 'Ranger'] },
 ];
 const FEUDS = [
   { one: 'Sprayers', classes: ['Scout'] },
   { one: 'Range', classes: ['Enigma', 'Spellblade', 'Lunarch'] },
-  { one: 'Predator', many: 'Predators', classes: ['Predator'] },
-  { one: 'Glad', many: 'Glads', classes: ['Gladiator'] },
-  { one: 'Shadow Dancers', classes: ['Shadowdancer'] },
-  { one: 'Rav', many: 'Ravs', classes: ['Ravager'] },
-  { one: 'Scorps/Infil', classes: ['Scorpion', 'Infiltrator'] },
+  { one: 'Melee', classes: ['Predator', 'Gladiator', 'Shadowdancer'] },
+  { one: 'Kill Squad', classes: ['Ravager', 'Scorpion', 'Infiltrator'] },
   { one: 'Other', rest: true },
 ];
 const GROUPED_CLASSES = new Set([...INTERESTS, ...FEUDS].flatMap((g) => g.classes || []));
@@ -59,13 +54,12 @@ function takes(group, p) {
   return group.classes.includes(p.class);
 }
 
-// A row of a table: the name, "Oracle / Seeker", the party type, a note, and
-// whether they're a priority (drawn bold).
+// A row of a table: the name, "Oracle / Seeker", a note, and whether they're
+// a priority (drawn bold).
 const row = (p) => ({
   name: p.name,
   priority: p.priority === true,
   class: [p.class, p.swap_class].filter(Boolean).join(' / '),
-  party: p.party_type || '',
   note: oneLine(p.notes),
 });
 
@@ -105,7 +99,7 @@ function metaOf(players, metaItems) {
  * @param {string[]} [metaItems]  The Meta Item list, for the meta items' order.
  * @param {string} [house]  The guild's own name, for the subtitle.
  * @returns {{ title, subtitle, notice, interests, feuds, notes, meta }}
- *   `interests` and `feuds` are [{ label, rows: [{ name, priority, class, party, note }] }];
+ *   `interests` and `feuds` are [{ label, rows: [{ name, priority, class, note }] }];
  *   `meta` is [{ item, players: [name] }]; `notice` is a line to show in place
  *   of players when there are none to show, else null.
  */
