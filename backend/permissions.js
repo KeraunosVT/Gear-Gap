@@ -25,7 +25,7 @@ const ALL_PERMISSIONS = [
   { key: 'attendance', label: 'Attendance', hint: 'Voice snapshots, event logs, signups, and posting scouting from a signup' },
   // The officer side of the Feuds page. Players, notes, parties, Caller and
   // the screenshot sync are open to every member (/api/feuds).
-  { key: 'feuds', label: 'Feuds', hint: 'Add, rename and remove guilds; edit the dropdown lists; tick Include and Priority; post scouting reports' },
+  { key: 'feuds', label: 'Feuds', hint: 'Add, rename and remove guilds; tick Include and Priority; post scouting reports' },
   { key: 'gear', label: 'Gear Levels', hint: 'Guild-wide gear level table' },
   { key: 'names', label: 'Merge Names', hint: 'Reconcile in-game names to players' },
   { key: 'schedule', label: 'Event Schedule', hint: 'Recurring event schedule' },
@@ -86,7 +86,7 @@ const ROUTE_PERMISSIONS = [
   // from a signup by whoever runs signups and set its opponent. Either will
   // do — the post only shows what's on the Feuds page.
   { prefix: '/scouting', permission: ['feuds', 'attendance'] },
-  // The Feuds page's officer side: which guilds are on it, the dropdown lists.
+  // The Feuds page's officer side: which guilds are on it.
   // (Include and Priority are member routes that check 'feuds' themselves.)
   // Players, notes and parties are member routes (/api/feuds).
   { prefix: '/feuds', permission: 'feuds' },

@@ -16,8 +16,8 @@
 // first and in bold there, and Caller (migration 32) puts them under Caller.
 // Include and Priority are Feuds officers' calls (the 'feuds' permission):
 // the member routes refuse them from anyone else. Caller is anyone's. The class dropdowns use the class list
-// below; Meta Item and Party Type use feud_choices, lists officers edit on the
-// page (setChoices, behind 'feuds' in ./admin/feuds.js). The roster can
+// below; Meta Item and Party Type use feud_choices, lists any member edits on
+// the page (setChoices). The roster can
 // also be synced from screenshots of the guild's member list (syncPlayers):
 // names not on file are added, with only a name, and players no longer in
 // the list are removed.
@@ -294,7 +294,7 @@ function createFeuds(supabase) {
       .map((kind) => [kind, byLower(rows.filter((r) => r.kind === kind).map((r) => r.name))]));
   }
 
-  // Officers: replace one list with `items`, in order. An item with the id of
+  // Replace one list with `items`, in order (any member). An item with the id of
   // an existing choice keeps it, renamed if its name changed, and every player
   // who had the old name gets the new one. A choice left out is removed;
   // players who had it keep it as written. An item with no id is new.
@@ -664,6 +664,14 @@ function createFeudsRouter(feuds, { scanLimiter = null, readNames = readNamesFro
       sendError(res, err, fallback);
     }
   };
+
+  // The Meta Item or Party Type list, whole and in order:
+  // { items: [{ id?, name }] }. Answers with every dropdown list. Any member.
+  router.put('/choices/:kind', route("Couldn't save that list.", async (req, res) => {
+    const out = await feuds.setChoices(req.params.kind, req.body?.items, req.user);
+    res.locals.audit = { list: req.params.kind === 'party_type' ? 'Party Types' : 'Meta Items' };
+    res.json(out);
+  }));
 
   router.get('/', route("Couldn't load the Feuds page.", async (req, res) => {
     // One after the other: before migration 26 the guilds are what's missing,

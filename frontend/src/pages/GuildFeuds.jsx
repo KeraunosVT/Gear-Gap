@@ -188,15 +188,15 @@ export default function GuildFeuds() {
             and notes.
           </p>
         </div>
-        {isOfficer && (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="neutral" size="sm" className="border border-line" icon={<ListChecks className="w-4 h-4" />}
-              onClick={() => setEditingLists(true)} title="Edit the Meta Item and Party Type choices">
-              Edit lists
-            </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="neutral" size="sm" className="border border-line" icon={<ListChecks className="w-4 h-4" />}
+            onClick={() => setEditingLists(true)} title="Edit the Meta Item and Party Type choices">
+            Edit lists
+          </Button>
+          {isOfficer && (
             <Button size="sm" icon={<Plus className="w-4 h-4" />} onClick={() => setAdding(true)}>Add guild</Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {guilds.length === 0 ? (
@@ -1387,7 +1387,7 @@ function ImportNamesModal({ guild, options, onClose, onDone }) {
   );
 }
 
-// ── THE DROPDOWN LISTS (officers) ───────────────────────────────────────────
+// ── THE DROPDOWN LISTS ──────────────────────────────────────────────────────
 // The Meta Item and Party Type choices: add, rename, reorder, remove. Each
 // list is saved whole (backend/feuds.js setChoices). Renaming a choice renames
 // it on every player who had it; removing one leaves those players as they
@@ -1434,7 +1434,7 @@ function ChoicesModal({ options, onClose, onSaved }) {
         const pending = drafts[kind].trim();
         const items = [...lists[kind], ...(pending ? [{ id: null, name: pending }] : [])]
           .map(({ id, name }) => (id ? { id, name } : { name }));
-        const res = await axios.put(`/api/admin/feuds/choices/${kind}`, { items });
+        const res = await axios.put(`/api/feuds/choices/${kind}`, { items });
         last = res.data;
       }
       onSaved(last);
@@ -1450,7 +1450,6 @@ function ChoicesModal({ options, onClose, onSaved }) {
   return (
     <Modal onClose={onClose} maxWidth="max-w-2xl" scrollable>
       <form onSubmit={save}>
-        <div className="eyebrow text-brass text-[11px] mb-3">Officers only</div>
         <h2 className="font-display text-xl text-bone tracking-[0.06em] mb-1">Edit the dropdown lists</h2>
         <p className="text-ash text-sm mb-5">
           What members can pick for a player&apos;s Meta Item and Party Type, in the order shown. Renaming one renames it on every

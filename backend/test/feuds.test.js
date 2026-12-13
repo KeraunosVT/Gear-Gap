@@ -555,12 +555,23 @@ describe('reading names off a screenshot', () => {
   });
 });
 
-describe('the dropdown lists — officers only', () => {
-  const save = (kind, items, user = OFFICER) => call('PUT', `/api/admin/feuds/choices/${kind}`, { items }, user);
+describe('the dropdown lists — any member', () => {
+  const save = (kind, items, user = MEMBER_B) => call('PUT', `/api/feuds/choices/${kind}`, { items }, user);
   const listOf = async (kind) => (await call('GET', '/api/feuds')).body.choices[kind];
 
-  test('sit behind feuds with the rest of the officer routes', () => {
-    assert.equal(permissionForPath('/feuds/choices/meta_item'), 'feuds');
+  test('any member can save a list, and the save is audit-logged naming the list', async () => {
+    const list = await listOf('party_type');
+    const res = await save('party_type', [...list, { name: 'Bomb Squad' }], MEMBER_C);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.ok(res.body.party_types.includes('Bomb Squad'));
+    for (let i = 0; i < 50 && !db.tables.audit_log.length; i++) await new Promise((r) => setTimeout(r, 5));
+    const [e] = db.tables.audit_log;
+    assert.deepEqual([e.feature, e.path, e.display_name, e.body.about], ['Feuds', '/feuds/choices/party_type', 'Member C', { list: 'Party Types' }]);
+    // The officers' route it used to be is gone.
+    const old = await fetch(`${base}/api/admin/feuds/choices/party_type`, {
+      method: 'PUT', headers: { 'content-type': 'application/json', 'x-officer': '1' }, body: JSON.stringify({ items: [] }),
+    });
+    assert.equal(old.status, 404);
   });
 
   test('the page gets both lists in their order, as names and with ids', async () => {
@@ -577,7 +588,7 @@ describe('the dropdown lists — officers only', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body.meta_items, ['Ramux GS', 'Tevent Sword', 'Gravity']);
     assert.ok(!res.body.meta_items.includes(fear.name));
-    assert.equal(db.tables.feud_choices.find((c) => c.name === 'Tevent Sword').created_by_name, 'Officer A');
+    assert.equal(db.tables.feud_choices.find((c) => c.name === 'Tevent Sword').created_by_name, 'Member B');
 
     const g = await addGuild();
     assert.equal((await addPlayer(g.id, { name: 'One', meta_items: ['tevent sword'] })).status, 200);
