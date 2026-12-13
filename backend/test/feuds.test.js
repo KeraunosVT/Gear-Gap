@@ -19,12 +19,14 @@ const {
   NEEDS_MIGRATION, NEEDS_MIGRATION_30, NEEDS_MIGRATION_COLUMNS, MAX_PLAYER_NOTES, MAX_BULK_PLAYERS, MAX_SCAN_IMAGES, CLASS_NAMES,
 } = require('../feuds');
 const registerFeuds = require('../admin/feuds');
+const createAuditLog = require('../auditLog');
 const { permissionForPath } = require('../permissions');
 const { createFakeDb } = require('./fakeFeudsDb');
 
 // The dropdown lists every test starts with, as migration 30 seeds them.
 const OPTIONS = { metaItems: ['Gravity', 'Fear Wand', 'Ramux GS'], partyTypes: ['Point Party', 'Kill Squad', 'Range Party', 'Melee Party'] };
 const seedChoices = () => ({
+  audit_log: [],
   feud_choices: [
     ...OPTIONS.metaItems.map((name, position) => ({ id: crypto.randomUUID(), kind: 'meta_item', name, position })),
     ...OPTIONS.partyTypes.map((name, position) => ({ id: crypto.randomUUID(), kind: 'party_type', name, position })),
@@ -51,6 +53,9 @@ before(async () => {
     next();
   });
   // Fresh per request, so each test's database is the one the routes see.
+  // The audit log in front of both, as server.js mounts it.
+  app.use('/api/feuds', (req, res, next) => createAuditLog(db).logUnder('/feuds')(req, res, next));
+  app.use('/api/admin', (req, res, next) => createAuditLog(db).log(req, res, next));
   app.use('/api/feuds', (req, res, next) => createFeudsRouter(createFeuds(db), { readNames: fakeReader })(req, res, next));
   app.use('/api/admin', (req, res, next) => {
     const router = express.Router();
@@ -557,6 +562,76 @@ describe('the dropdown lists — officers only', () => {
     const res = await save('party_type', []);
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.party_types, []);
+  });
+});
+
+describe('the audit log', () => {
+  // An entry is written once the response has finished; wait for it.
+  async function entries(n) {
+    for (let i = 0; i < 50 && db.tables.audit_log.length < n; i++) await new Promise((r) => setTimeout(r, 5));
+    return db.tables.audit_log;
+  }
+  const last = async (n) => (await entries(n)).at(-1);
+
+  test('a member’s player edits are logged under Feuds, naming the guild and player', async () => {
+    const g = await addGuild();
+    await entries(1);
+    const { body } = await addPlayer(g.id, { name: 'Alpha', class: 'Scout' }, MEMBER_B);
+    let e = await last(2);
+    assert.deepEqual([e.feature, e.method, e.path, e.discord_id, e.display_name], ['Feuds', 'POST', `/feuds/${g.id}/players`, '2', 'Member B']);
+    assert.deepEqual(e.body.about, { guild: 'Iron Covenant', player: 'Alpha' });
+
+    const id = body.guild.players[0].id;
+    await call('PATCH', `/api/feuds/${g.id}/players/${id}`, { priority: true }, MEMBER_C);
+    e = await last(3);
+    assert.deepEqual([e.path, e.display_name], [`/feuds/${g.id}/players/${id}`, 'Member C']);
+    assert.deepEqual(e.body, { about: { guild: 'Iron Covenant', player: 'Alpha' }, priority: true });
+
+    await call('DELETE', `/api/feuds/${g.id}/players/${id}`, undefined, MEMBER_C);
+    e = await last(4);
+    assert.equal(e.method, 'DELETE');
+    assert.deepEqual(e.body.about, { guild: 'Iron Covenant', player: 'Alpha', unlinked_parties: [] }, 'named though now gone');
+  });
+
+  test('notes, parties and bulk adds are logged with what they touched', async () => {
+    const g = await addGuild();
+    await call('PUT', `/api/feuds/${g.id}/notes`, { notes: 'Heavy ranged.', base_updated_at: null });
+    assert.deepEqual((await last(2)).body.about, { guild: 'Iron Covenant', what: 'guild notes' });
+
+    const bulk = await call('POST', `/api/feuds/${g.id}/players/bulk`, { players: [{ name: 'One' }, { name: 'Two' }] });
+    assert.deepEqual((await last(3)).body.about, { guild: 'Iron Covenant', added: ['One', 'Two'], skipped: [] });
+
+    const ids = bulk.body.guild.players.map((p) => p.id);
+    const linked = await call('POST', `/api/feuds/${g.id}/parties`, { name: 'Pair', player_ids: ids });
+    assert.deepEqual((await last(4)).body.about, { guild: 'Iron Covenant', party: 'Pair', players: ['One', 'Two'] });
+
+    await call('DELETE', `/api/feuds/${g.id}/parties/${linked.body.guild.parties[0].id}`);
+    assert.deepEqual((await last(5)).body.about, { guild: 'Iron Covenant', party: 'Pair' });
+  });
+
+  test('reads, refused writes and screenshot reads are not logged', async () => {
+    const g = await addGuild();
+    await entries(1);
+    await call('GET', '/api/feuds');
+    await call('GET', `/api/feuds/${g.id}`);
+    assert.equal((await addPlayer(g.id, { name: '' })).status, 400);
+    const form = new FormData();
+    form.append('images', new Blob([Buffer.from('x')], { type: 'image/png' }), 'a.png');
+    readerReply = ['Alpha'];
+    assert.equal((await fetch(`${base}/api/feuds/${g.id}/players/read`, { method: 'POST', body: form })).status, 200);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(db.tables.audit_log.map((e) => e.path), ['/feuds']);
+  });
+
+  test('an officer renaming or removing a guild is logged with its name', async () => {
+    const g = await addGuild('Iron Vow');
+    await addPlayer(g.id, { name: 'One' });
+    await call('PATCH', `/api/admin/feuds/${g.id}`, { name: 'Iron Covenant' }, OFFICER);
+    assert.deepEqual((await last(3)).body.about, { guild: 'Iron Vow', renamed_to: 'Iron Covenant' });
+    await call('DELETE', `/api/admin/feuds/${g.id}`, undefined, OFFICER);
+    const e = await last(4);
+    assert.deepEqual([e.feature, e.path, e.display_name], ['Feuds', `/feuds/${g.id}`, 'Officer A']);
+    assert.deepEqual(e.body.about, { guild: 'Iron Covenant', players: 1, parties: 0 });
   });
 });
 

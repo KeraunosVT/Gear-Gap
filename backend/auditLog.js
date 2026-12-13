@@ -1,5 +1,11 @@
-// backend/auditLog.js — logs every successful write in the admin area, and
+// backend/auditLog.js — logs every successful write in the admin area, and on
+// member pages that write shared data (the Feuds page, through logUnder), and
 // serves the log to the (separately-mounted, isAdmin-only) viewer page.
+//
+// A route can say what a write was about by setting res.locals.audit (e.g.
+// { guild: 'Iron Vow', player: 'Alpha' }), which is stored first in the
+// entry's body so the viewer shows names, not just ids from the path. A route
+// that writes nothing, though it isn't a GET, sets res.locals.auditSkip.
 const express = require('express');
 
 // Human-readable label for a request path, so the viewer doesn't just show
@@ -72,30 +78,39 @@ module.exports = function createAuditLog(supabase) {
     return value;
   }
 
-  function log(req, res, next) {
-    if (req.method === 'GET') return next();
+  // The logging middleware for a mount. `prefix` is put in front of the path
+  // as Express sees it there: the admin router's paths already start with
+  // their feature ('/feuds/...'), the member Feuds router's don't, so it is
+  // mounted with logUnder('/feuds'). The path is taken before the routers run.
+  function logUnder(prefix = '') {
+    return (req, res, next) => {
+      if (req.method === 'GET') return next();
+      const path = `${prefix}${req.path}`;
 
-    res.on('finish', () => {
-      if (res.statusCode < 200 || res.statusCode >= 300) return;
-      supabase.from('audit_log').insert({
-        discord_id: req.user?.id,
-        display_name: req.user?.username || null,
-        method: req.method,
-        path: req.path,
-        feature: featureFor(req.path),
-        body: summarise(req.body || {}),
-        status_code: res.statusCode,
-      }).then(({ error }) => {
-        // Never let a failed insert become an unhandled rejection — this app
-        // has no global unhandledRejection handler, so an uncaught one here
-        // would crash the whole server. A missed audit entry is fine; a
-        // crashed server over a logging failure is not.
-        if (error) console.error('Audit log insert failed:', error.message);
+      res.on('finish', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300 || res.locals.auditSkip) return;
+        const about = res.locals.audit;
+        supabase.from('audit_log').insert({
+          discord_id: req.user?.id,
+          display_name: req.user?.username || null,
+          method: req.method,
+          path,
+          feature: featureFor(path),
+          body: { ...(about ? { about: summarise(about) } : {}), ...summarise(req.body || {}) },
+          status_code: res.statusCode,
+        }).then(({ error }) => {
+          // Never let a failed insert become an unhandled rejection — this app
+          // has no global unhandledRejection handler, so an uncaught one here
+          // would crash the whole server. A missed audit entry is fine; a
+          // crashed server over a logging failure is not.
+          if (error) console.error('Audit log insert failed:', error.message);
+        });
       });
-    });
 
-    next();
+      next();
+    };
   }
+  const log = logUnder('');
 
   const router = express.Router();
 
@@ -118,5 +133,5 @@ module.exports = function createAuditLog(supabase) {
     res.json({ entries: data || [], total: count || 0, page, limit });
   });
 
-  return { log, router };
+  return { log, logUnder, router };
 };

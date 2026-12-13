@@ -25,8 +25,11 @@ module.exports = function registerFeuds(router, ctx) {
   }));
 
   // { name }
+  // The audit entry names the guild as it was: the path only has its id.
   router.patch('/feuds/:id', route("Couldn't rename that guild.", async (req, res) => {
+    const before = await feuds.getGuild(req.params.id);
     const guild = await feuds.renameGuild(req.params.id, req.body?.name);
+    res.locals.audit = { guild: before.name, renamed_to: guild.name };
     res.json({ guild });
   }));
 
@@ -38,7 +41,9 @@ module.exports = function registerFeuds(router, ctx) {
 
   // Takes its players, notes and parties with it.
   router.delete('/feuds/:id', route("Couldn't remove that guild.", async (req, res) => {
+    const before = await feuds.getGuild(req.params.id);
     await feuds.removeGuild(req.params.id);
+    res.locals.audit = { guild: before.name, players: before.players.length, parties: before.parties.length };
     res.json({ ok: true });
   }));
 };

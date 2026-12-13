@@ -607,7 +607,9 @@ function sendError(res, err, fallback) {
 }
 
 // The member routes. Any signed-in member may use every one of them — the
-// login wall in server.js is the only gate.
+// login wall in server.js is the only gate. Every write is audit-logged
+// (server.js mounts the log in front); each route names the guild, player or
+// party it touched in res.locals.audit, since the path only carries ids.
 //
 // `scanLimiter` goes in front of the screenshot route, which costs a vision
 // request each time; server.js passes its per-member hourly limit. `readNames`
@@ -634,23 +636,34 @@ function createFeudsRouter(feuds, { scanLimiter = null, readNames = readNamesFro
     res.json({ guild: await feuds.getGuild(req.params.id) });
   }));
 
+  const about = (res, guild, extra = {}) => { res.locals.audit = { guild: guild?.name, ...extra }; };
+  const playerName = (guild, id) => guild?.players.find((p) => p.id === String(id))?.name;
+  const partyName = (guild, id) => guild?.parties.find((p) => p.id === String(id))?.name;
+
   router.put('/:id/notes', route("Couldn't save the notes.", async (req, res) => {
     const { notes, base_updated_at: baseUpdatedAt, force } = req.body || {};
-    res.json({ guild: await feuds.setGuildNotes(req.params.id, { notes, baseUpdatedAt, force: force === true }, req.user) });
+    const guild = await feuds.setGuildNotes(req.params.id, { notes, baseUpdatedAt, force: force === true }, req.user);
+    about(res, guild, { what: 'guild notes' });
+    res.json({ guild });
   }));
 
   router.post('/:id/players', route("Couldn't add that player.", async (req, res) => {
-    res.json({ guild: await feuds.addPlayer(req.params.id, req.body, req.user) });
+    const guild = await feuds.addPlayer(req.params.id, req.body, req.user);
+    about(res, guild, { player: cleanLine(req.body?.name, MAX_PLAYER_NAME) });
+    res.json({ guild });
   }));
 
   router.post('/:id/players/bulk', route("Couldn't add those players.", async (req, res) => {
-    res.json(await feuds.addPlayers(req.params.id, req.body?.players, req.user));
+    const out = await feuds.addPlayers(req.params.id, req.body?.players, req.user);
+    about(res, out.guild, { added: out.added, skipped: out.skipped });
+    res.json(out);
   }));
 
   // Reads names and saves nothing. The guild is checked first so a stale page
   // doesn't spend a vision request on a guild that's gone.
   const scan = [scanLimiter, scanUpload.array('images', MAX_SCAN_IMAGES)].filter(Boolean);
   router.post('/:id/players/read', ...scan, route("Couldn't read that screenshot.", async (req, res) => {
+    res.locals.auditSkip = true; // reads only; the names are logged when added
     await feuds.getGuild(req.params.id);
     const files = req.files || [];
     if (!files.length) throw httpError(400, 'Add a screenshot of their member list.');
@@ -668,19 +681,34 @@ function createFeudsRouter(feuds, { scanLimiter = null, readNames = readNamesFro
   }));
 
   router.patch('/:id/players/:playerId', route("Couldn't save that player.", async (req, res) => {
-    res.json({ guild: await feuds.updatePlayer(req.params.id, req.params.playerId, req.body, req.user) });
+    const guild = await feuds.updatePlayer(req.params.id, req.params.playerId, req.body, req.user);
+    about(res, guild, { player: playerName(guild, req.params.playerId) });
+    res.json({ guild });
   }));
 
+  // Names are read first: once it's gone, the player can't be named.
   router.delete('/:id/players/:playerId', route("Couldn't remove that player.", async (req, res) => {
-    res.json(await feuds.removePlayer(req.params.id, req.params.playerId));
+    const before = await feuds.getGuild(req.params.id);
+    const out = await feuds.removePlayer(req.params.id, req.params.playerId);
+    about(res, before, { player: playerName(before, req.params.playerId), unlinked_parties: out.removed_parties });
+    res.json(out);
   }));
 
   router.post('/:id/parties', route("Couldn't save that party.", async (req, res) => {
-    res.json({ guild: await feuds.addParty(req.params.id, req.body, req.user) });
+    const guild = await feuds.addParty(req.params.id, req.body, req.user);
+    // The new party is the one with exactly these players: no two have the same set.
+    const key = (ids) => [...new Set(ids.map(String))].sort().join(',');
+    const want = key(Array.isArray(req.body?.player_ids) ? req.body.player_ids : []);
+    const party = guild.parties.find((pt) => key(pt.player_ids) === want);
+    about(res, guild, { party: party?.name, players: (party?.player_ids || []).map((id) => playerName(guild, id)) });
+    res.json({ guild });
   }));
 
   router.delete('/:id/parties/:partyId', route("Couldn't unlink that party.", async (req, res) => {
-    res.json({ guild: await feuds.removeParty(req.params.id, req.params.partyId) });
+    const before = await feuds.getGuild(req.params.id);
+    const guild = await feuds.removeParty(req.params.id, req.params.partyId);
+    about(res, before, { party: partyName(before, req.params.partyId) });
+    res.json({ guild });
   }));
 
   return router;
