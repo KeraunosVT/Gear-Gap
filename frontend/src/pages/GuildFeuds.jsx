@@ -317,7 +317,7 @@ function GuildPanel({ guild, options, isOfficer, onChange, onRemoved, flash }) {
         {isOfficer && (
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="none" className="px-3 py-1.5 text-sm" icon={<Send className="w-3.5 h-3.5" />}
-              onClick={() => setScouting(true)} title="Post this guild's priority players and notes to a Discord channel, as Interests, Feuds and Notes">
+              onClick={() => setScouting(true)} title="Post this guild's priority players, notes and meta items to a Discord channel, as a picture of a table">
               Post to Discord
             </Button>
             <Button variant="neutral" size="none" className="px-3 py-1.5 text-sm border border-line" icon={<Pencil className="w-3.5 h-3.5" />}

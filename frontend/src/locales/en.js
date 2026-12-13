@@ -768,7 +768,10 @@ export default {
 
   // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Scouting report',
-  'scout.explain': 'The players ticked Priority on the Feuds page, sorted into Interests, Feuds and Notes, with the guild notes and who carries each meta item.',
+  'scout.explain': 'The players ticked Priority on the Feuds page, as a picture: Interests and Feuds side by side, with the guild notes and meta items. Your message goes above it.',
+  'scout.drawing': 'Drawing the report…',
+  'scout.drawFailed': 'Couldn\'t draw the report. Close this and try again.',
+  'scout.previewAlt': 'Scouting report on {guild}',
   'scout.notePlaceholder': 'e.g. Focus their healers first',
   'scout.posted': 'Scouting report on {guild} posted.',
   'scout.postedTo': 'Scouting report on {guild} posted to #{channel}.',
