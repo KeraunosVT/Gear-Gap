@@ -63,10 +63,13 @@ module.exports = function registerMembers(router, ctx) {
     // button, and when it arrived. Selecting the parsed item lists (still on
     // pre-existing rows) would ship a full inventory per member to render one
     // icon.
-    const [{ data, error }, ids, { data: shots }] = await Promise.all([
+    const [{ data, error }, ids, { data: shots }, current] = await Promise.all([
       supabase.from('gear_levels').select('*'),
       identities.load(),
       supabase.from('gear_screenshots').select('discord_id, display_name, excluded_count, submitted_at'),
+      // Current members only, so someone who left drops off the table. If
+      // Discord can't be reached, everyone is shown rather than no one.
+      listMembers().then((ms) => new Set(ms.map((m) => String(m.id)))).catch(() => null),
     ]);
     if (error) return res.status(500).json({ error: 'Failed to load gear levels.' });
     const shotBy = new Map((shots || []).map((s) => [String(s.discord_id), s]));
@@ -98,7 +101,7 @@ module.exports = function registerMembers(router, ctx) {
       });
     });
 
-    res.json({ entries });
+    res.json({ entries: current ? entries.filter((e) => current.has(String(e.discord_id))) : entries });
   });
 
   router.get('/gear-ilvl/:discordId/history', async (req, res) => {
