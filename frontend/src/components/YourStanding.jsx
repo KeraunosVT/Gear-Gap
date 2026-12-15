@@ -10,7 +10,7 @@ import { useT, fmtDay } from '../i18n';
 // member's own state was spread across four pages they had to remember to
 // visit, which is how a 24-hour window to claim a missed night quietly expires.
 //
-// Reads four endpoints that already exist and are already scoped to the caller
+// Reads five endpoints that already exist and are already scoped to the caller
 // in their WHERE clauses, so nothing here can surface another member's data.
 // Each fails independently, matching how Home's other panels behave — a broken
 // gear endpoint should cost you the gear tile, not the panel.
@@ -19,7 +19,9 @@ import { useT, fmtDay } from '../i18n';
 // scheduled nights you haven't answered means re-deriving the whole schedule
 // overlay, and a second implementation of that would drift. This links there.
 
-const STALE_DAYS = 30;
+// A gear update is asked for only when the Gear Screenshot is more than
+// STALE_DAYS old, or there isn't one. The Watermark plays no part in it.
+const STALE_DAYS = 45;
 
 const daysSince = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000) : null);
 
@@ -59,6 +61,8 @@ export default function YourStanding() {
   const [loa, setLoa] = useState(null);
   const [attendance, setAttendance] = useState(null);
   const [gear, setGear] = useState(null);
+  // undefined until known: a failed read must not claim there is no screenshot.
+  const [shot, setShot] = useState(undefined);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -67,6 +71,7 @@ export default function YourStanding() {
     axios.get('/api/loa').then((r) => setLoa(r.data.entries || [])).catch(() => setLoa([]));
     axios.get('/api/attendance/mine').then((r) => setAttendance(r.data.events || [])).catch(() => setAttendance([]));
     axios.get('/api/gear-ilvl/mine').then((r) => setGear(r.data.entry || null)).catch(() => setGear(null));
+    axios.get('/api/gear-screenshot/mine').then((r) => setShot(r.data.screenshot || null)).catch(() => setShot(undefined));
   }, []);
 
   if (!ready) return null;
@@ -88,7 +93,8 @@ export default function YourStanding() {
   const canClaim = logged.filter((e) => e.can_request);
 
   const gearAge = daysSince(gear?.submitted_at);
-  const gearStale = gear && gearAge !== null && gearAge >= STALE_DAYS;
+  const shotAge = daysSince(shot?.submitted_at);
+  const gearStale = shot === null || (shotAge !== null && shotAge > STALE_DAYS);
 
   const actions = [];
   if (canClaim.length) {
@@ -101,16 +107,10 @@ export default function YourStanding() {
       </Action>,
     );
   }
-  if (!gear) {
+  if (gearStale) {
     actions.push(
-      <Action key="nogear" tone="text-ash" to="/gear" cta={t('standing.uploadOne')} icon={<Gauge className="w-4 h-4 shrink-0" />}>
-        {t('standing.noGear')}
-      </Action>,
-    );
-  } else if (gearStale) {
-    actions.push(
-      <Action key="stalegear" tone="text-ash" to="/gear" cta={t('standing.updateIt')} icon={<Gauge className="w-4 h-4 shrink-0" />}>
-        {t('standing.gearOld', { count: gearAge })}
+      <Action key="stalegear" tone="text-ash" to="/gear" cta={t(shot ? 'standing.updateIt' : 'standing.uploadOne')} icon={<Gauge className="w-4 h-4 shrink-0" />}>
+        {shot ? t('standing.shotOld', { count: shotAge }) : t('standing.noShot')}
       </Action>,
     );
   }
