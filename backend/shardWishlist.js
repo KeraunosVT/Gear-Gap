@@ -43,7 +43,7 @@ const PRIORITIES = ['high', 'low'];
 const TYPE_KEYS = SHARDS.types.map((t) => t.key);
 const SOURCES = new Map(SHARD_WEAPONS.sources.map((s) => [s.key, s]));
 const WEAPONS_BY_SOURCE = new Map(
-  SHARD_WEAPONS.sources.map((s) => [s.key, s.weapons || BOSS_WEAPONS[s.key] || []]),
+  SHARD_WEAPONS.sources.map((s) => [s.key, [...(s.weapons || BOSS_WEAPONS[s.key] || []), ...(s.gear || [])]]),
 );
 const VALID = new Set(
   [...WEAPONS_BY_SOURCE].flatMap(([src, list]) => list.map((w) => `${src}|${w}`)),
@@ -62,8 +62,11 @@ function shardFor(source, weapon) {
   return s.snowsoul && String(weapon).includes('Snowsoul') ? s.snowsoul : s.shard;
 }
 
-function costFor(source) {
-  return SOURCES.get(source)?.heroic ? SHARD_WEAPONS.costs.heroic : SHARD_WEAPONS.costs.archboss;
+// Heroic armor and accessories (the source's `gear`) cost less than its weapons.
+function costFor(source, weapon) {
+  const s = SOURCES.get(source);
+  if (!s?.heroic) return SHARD_WEAPONS.costs.archboss;
+  return s.gear?.includes(weapon) ? SHARD_WEAPONS.costs.heroicGear : SHARD_WEAPONS.costs.heroic;
 }
 
 const toInt = (v) => {
@@ -91,7 +94,7 @@ function normalize(raw) {
         weapon: w.weapon,
         build: BUILDS.includes(w.build) ? w.build : '',
         class: CLASSES.has(w.class) ? w.class : '',
-        need: n === null ? null : Math.max(0, Math.min(costFor(w.boss), n)),
+        need: n === null ? null : Math.max(0, Math.min(costFor(w.boss, w.weapon), n)),
         priority: PRIORITIES.includes(w.priority) ? w.priority : '',
         updated: typeof w.updated === 'string' && !Number.isNaN(Date.parse(w.updated)) ? w.updated : null,
       };
@@ -124,12 +127,11 @@ function fromLegacy(old) {
     if (!n) return;
     const claim = weapons.filter((w) => shardFor(w.boss, w.weapon) === key);
     if (claim.length === 1) {
-      const cost = costFor(claim[0].boss);
+      const cost = costFor(claim[0].boss, claim[0].weapon);
       claim[0].need = Math.min(cost, n);
       if (n > cost) unlinked[key] = n - cost;
-    } else if (claim.length > 1 && claim.every((w) => costFor(w.boss) === costFor(claim[0].boss))
-      && n === costFor(claim[0].boss) * claim.length) {
-      claim.forEach((w) => { w.need = costFor(w.boss); });
+    } else if (claim.length > 1 && n === claim.reduce((a, w) => a + costFor(w.boss, w.weapon), 0)) {
+      claim.forEach((w) => { w.need = costFor(w.boss, w.weapon); });
     } else {
       unlinked[key] = n;
     }

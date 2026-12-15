@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { useAuth } from '../auth';
 import {
-  SOURCES, SOURCE, WEAPONS_BY_SOURCE, SHARD_LABEL, SHARD_ORDER, COSTS, shardFor, costFor,
+  SOURCES, SOURCE, WEAPONS_BY_SOURCE, SHARD_LABEL, SHARD_ORDER, COSTS, shardFor, costFor, costNote,
 } from '../shardRules';
 import PriorityBoard from '../components/shards/PriorityBoard';
 import {
@@ -43,7 +43,7 @@ const emptyWishlist = () => ({ v: 2, weapons: [], unlinked: {} });
 const unlinkedTotal = (s) => Object.values(s.unlinked || {}).reduce((a, n) => a + n, 0);
 // An unset need (null) counts toward nothing until someone fills it in.
 const memberNeed = (s) => s.weapons.reduce((a, w) => a + (w.need || 0), 0) + unlinkedTotal(s);
-const memberCost = (s) => s.weapons.reduce((a, w) => a + costFor(w.boss), 0);
+const memberCost = (s) => s.weapons.reduce((a, w) => a + costFor(w.boss, w.weapon), 0);
 const unsetCount = (s) => s.weapons.filter((w) => w.need === null).length;
 
 // Per shard: how many weapons use it, what they still need, what they cost in
@@ -57,7 +57,7 @@ function shardTotals(list) {
   list.forEach((s) => {
     s.weapons.forEach((w) => {
       const t = at(shardFor(w.boss, w.weapon));
-      t.count++; t.need += w.need || 0; t.cost += costFor(w.boss);
+      t.count++; t.need += w.need || 0; t.cost += costFor(w.boss, w.weapon);
     });
     Object.entries(s.unlinked || {}).forEach(([k, n]) => { at(k).unlinked += n; });
   });
@@ -197,7 +197,7 @@ export default function Shards() {
     ...s,
     weapons: s.weapons.map((w) => (keyOf(w) !== key ? w : {
       ...w,
-      need: raw === '' ? null : Math.max(0, Math.min(costFor(w.boss), parseInt(raw, 10) || 0)),
+      need: raw === '' ? null : Math.max(0, Math.min(costFor(w.boss, w.weapon), parseInt(raw, 10) || 0)),
     })),
   }), false);
   const saveIfDirty = (member) => { if (dirty[member.id]) persist(member); };
@@ -226,7 +226,7 @@ export default function Shards() {
           const [boss, weapon] = key.split('|');
           const prev = had.get(key);
           return {
-            boss, weapon, build, class: prev?.class || '', need: prev ? prev.need : costFor(boss), priority: prev ? prev.priority : '',
+            boss, weapon, build, class: prev?.class || '', need: prev ? prev.need : costFor(boss, weapon), priority: prev ? prev.priority : '',
           };
         }),
       };
@@ -261,7 +261,8 @@ export default function Shards() {
     <PageShell width="full">
       <p className="text-sm text-ash mb-5">
         Link every weapon you&apos;re working toward. Each archboss weapon takes {COSTS.archboss} of its boss&apos;s shard
-        and each Heroic weapon takes {COSTS.heroic} Otherworldly Mind&apos;s Eye; your shard totals add up from your weapons.
+        and each Heroic weapon takes {COSTS.heroic} Otherworldly Mind&apos;s Eye ({COSTS.heroicGear} for a Heroic armor piece or accessory);
+        your shard totals add up from what you link.
         {' '}{can('loot.awards') ? 'You can edit any member.' : 'You can edit your own; others are read-only.'}
         <span className="block text-bone font-bold uppercase mt-1.5">Put how many you still need, not how many you have AND keep it updated</span>
       </p>
@@ -418,7 +419,7 @@ function MemberCard({ m, mine, editable, canPrioritize, onPriority, isOpen, stat
                 </thead>
                 <tbody>
                   {s.weapons.map((w) => {
-                    const cost = costFor(w.boss);
+                    const cost = costFor(w.boss, w.weapon);
                     const key = keyOf(w);
                     return (
                       <tr key={key} className="border-t border-line/60">
@@ -705,23 +706,23 @@ function ByWeapon({ members, canPrioritize, onPriority, ranking, onToggleRank, o
       if (!byWeapon.has(w.weapon)) byWeapon.set(w.weapon, []);
       byWeapon.get(w.weapon).push({ id: m.id, name: m.name, avatar: m.avatar, build: w.build, class: w.class || '', need: w.need, priority: w.priority || '', updated: w.updated });
     }));
-    const cost = costFor(src.key);
     const weapons = [...byWeapon.entries()]
       .map(([weapon, wanters]) => ({
         weapon,
         wanters: wanters.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || (b.need || 0) - (a.need || 0)),
         need: wanters.reduce((a, x) => a + (x.need || 0), 0),
-        cost: cost * wanters.length,
+        each: costFor(src.key, weapon),
+        cost: costFor(src.key, weapon) * wanters.length,
       }))
       .sort((a, b) => (rankOf.get(`${src.key}|${a.weapon}`) ?? Infinity) - (rankOf.get(`${src.key}|${b.weapon}`) ?? Infinity)
         || b.wanters.length - a.wanters.length || a.weapon.localeCompare(b.weapon));
-    return { key: src.key, cost, weapons, need: weapons.reduce((a, w) => a + w.need, 0) };
+    return { key: src.key, weapons, need: weapons.reduce((a, w) => a + w.need, 0) };
   }), [members, rankOf]);
 
   // Each ranked weapon's wanters, for the ranking panel — the same list, in
   // the same priority-then-need order, as its row in the boss tables.
   const wanted = useMemo(() => new Map(groups.flatMap((g) => g.weapons.map((w) => [
-    `${g.key}|${w.weapon}`, { wanters: w.wanters, need: w.need, cost: g.cost },
+    `${g.key}|${w.weapon}`, { wanters: w.wanters, need: w.need, cost: w.each },
   ]))), [groups]);
 
   // Each boss group cut down to the weapons both filters allow, with its
@@ -777,7 +778,7 @@ function ByWeapon({ members, canPrioritize, onPriority, ranking, onToggleRank, o
               <div className="flex flex-wrap items-baseline gap-3 mb-3">
                 <h2 className="font-display text-lg text-brassbright tracking-[0.06em]">{g.key}</h2>
                 <span className="text-xs text-ash">
-                  {g.weapons.length} weapon{g.weapons.length === 1 ? '' : 's'} wanted · <span className="font-mono text-bone">{g.need}</span> shards still needed · {g.cost} per weapon
+                  {g.weapons.length} weapon{g.weapons.length === 1 ? '' : 's'} wanted · <span className="font-mono text-bone">{g.need}</span> shards still needed · {costNote(g.key)}
                 </span>
               </div>
               <div className="panel rounded-lg overflow-x-auto">
@@ -817,7 +818,7 @@ function ByWeapon({ members, canPrioritize, onPriority, ranking, onToggleRank, o
                           <div className="space-y-1.5">
                             {w.wanters.map((x) => (
                               <Wanter
-                                key={x.id} x={x} weaponKey={`${g.key}|${w.weapon}`} cost={g.cost}
+                                key={x.id} x={x} weaponKey={`${g.key}|${w.weapon}`} cost={w.each}
                                 canPrioritize={canPrioritize} onPriority={onPriority}
                               />
                             ))}
@@ -858,7 +859,7 @@ function WeaponPicker({ member, onClose, onSave }) {
   const summary = shardTotals([{
     weapons: [...picks.keys()].map((k) => {
       const [boss, weapon] = k.split('|');
-      return { boss, weapon, need: costFor(boss) };
+      return { boss, weapon, need: costFor(boss, weapon) };
     }),
     unlinked: {},
   }]);
@@ -891,9 +892,9 @@ function WeaponPicker({ member, onClose, onSave }) {
       </div>
 
       <div className="text-xs text-ash mb-2">
-        {src.heroic ? 'Heroic weapons' : `${tab} weapons`} use <span className="text-bone">{SHARD_LABEL.get(src.shard)}</span>
+        {src.heroic ? 'Heroic weapons, armor and accessories' : `${tab} weapons`} use <span className="text-bone">{SHARD_LABEL.get(src.shard)}</span>
         {src.snowsoul && <> (Snowsoul: <span className="text-bone">{SHARD_LABEL.get(src.snowsoul)}</span>)</>}
-        {' '}· <span className="font-mono text-bone">{costFor(tab)}</span> each
+        {' '}· {costNote(tab)}
       </div>
 
       <div className="border border-line rounded-lg divide-y divide-line/60 mb-4">

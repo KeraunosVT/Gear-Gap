@@ -123,7 +123,7 @@ export default function PriorityBoard({ members, onRefreshMembers }) {
       const key = `${m.id}|${w.boss}|${w.weapon}`;
       out.set(key, {
         key, discordId: String(m.id), name: m.name, avatar: m.avatar, boss: w.boss, weapon: w.weapon,
-        build: w.build, class: w.class || '', need: w.need, cost: costFor(w.boss), shard: shardFor(w.boss, w.weapon), updated: w.updated,
+        build: w.build, class: w.class || '', need: w.need, cost: costFor(w.boss, w.weapon), shard: shardFor(w.boss, w.weapon), updated: w.updated,
       });
     }));
     return { requests: out, untagged: none };
@@ -152,9 +152,9 @@ export default function PriorityBoard({ members, onRefreshMembers }) {
       .map((boss) => {
         const place = placedIn(weaponOrder[boss] || []);
         const weapons = [...bySource.get(boss).values()]
-          .map((w) => ({ ...w, wants: w.all.length, need: w.all.reduce((a, r) => a + (r.need || 0), 0), total: costFor(boss) * w.all.length }))
+          .map((w) => ({ ...w, wants: w.all.length, need: w.all.reduce((a, r) => a + (r.need || 0), 0), total: costFor(boss, w.weapon) * w.all.length }))
           .sort((a, b) => place(a.weapon) - place(b.weapon) || b.wants - a.wants || b.need - a.need || a.weapon.localeCompare(b.weapon));
-        return { boss, weapons, need: weapons.reduce((a, w) => a + w.need, 0), cost: costFor(boss) };
+        return { boss, weapons, need: weapons.reduce((a, w) => a + w.need, 0) };
       });
   }, [unranked, bossOrder, weaponOrder]);
 

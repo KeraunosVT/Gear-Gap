@@ -23,6 +23,14 @@ describe('shardFor / costFor', () => {
     assert.equal(costFor('Heroic'), 60);
     assert.equal(shardFor('Heroic', 'Heroic Orb'), 'otherworldly_minds_eye');
   });
+
+  test('Heroic armor and accessories take Otherworldly Mind\'s Eye at 30, weapons stay 60', () => {
+    assert.equal(costFor('Heroic', 'Heroic Helmet'), 30);
+    assert.equal(costFor('Heroic', 'Heroic Earrings'), 30);
+    assert.equal(costFor('Heroic', 'Heroic Orb'), 60);
+    assert.equal(costFor('Tevent', 'Inferno Fangs'), 90);
+    assert.equal(shardFor('Heroic', 'Heroic Boots'), 'otherworldly_minds_eye');
+  });
 });
 
 describe('normalize', () => {
@@ -34,6 +42,15 @@ describe('normalize', () => {
       W('Tevent', 'Not A Weapon', { need: 10 }),
     ] });
     assert.deepEqual(s.weapons.map((w) => [w.weapon, w.need]), [['Inferno Fangs', 90], ['Heroic Orb', 60]]);
+  });
+
+  test('keeps Heroic armor and accessories, capped at 30; no Brooch', () => {
+    const s = normalize({ weapons: [
+      W('Heroic', 'Heroic Chest', { need: 50 }),
+      W('Heroic', 'Heroic Ring', { need: 12 }),
+      W('Heroic', 'Heroic Brooch', { need: 10 }),
+    ] });
+    assert.deepEqual(s.weapons.map((w) => [w.weapon, w.need]), [['Heroic Chest', 30], ['Heroic Ring', 12]]);
   });
 
   test('keeps an unset need as null rather than 0', () => {

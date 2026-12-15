@@ -10,7 +10,7 @@ import SHARD_WEAPONS from '../../shared/shardWeapons.json';
 
 export const SOURCES = SHARD_WEAPONS.sources;
 export const SOURCE = new Map(SOURCES.map((s) => [s.key, s]));
-export const WEAPONS_BY_SOURCE = new Map(SOURCES.map((s) => [s.key, s.weapons || BOSS_WEAPONS[s.key] || []]));
+export const WEAPONS_BY_SOURCE = new Map(SOURCES.map((s) => [s.key, [...(s.weapons || BOSS_WEAPONS[s.key] || []), ...(s.gear || [])]]));
 export const SHARD_LABEL = new Map(SHARDS.types.map((t) => [t.key, t.label]));
 // Shard totals are listed in shards.json order, so every chip row lines up.
 export const SHARD_ORDER = new Map(SHARDS.types.map((t, i) => [t.key, i]));
@@ -23,4 +23,17 @@ export const shardFor = (source, weapon) => {
   return s.snowsoul && String(weapon).includes('Snowsoul') ? s.snowsoul : s.shard;
 };
 
-export const costFor = (source) => (SOURCE.get(source)?.heroic ? COSTS.heroic : COSTS.archboss);
+export const costFor = (source, weapon) => {
+  const s = SOURCE.get(source);
+  if (!s?.heroic) return COSTS.archboss;
+  return s.gear?.includes(weapon) ? COSTS.heroicGear : COSTS.heroic;
+};
+
+// What one item of a source costs, for headers: Heroic has two prices.
+export const costNote = (source) => {
+  const s = SOURCE.get(source);
+  if (!s?.heroic) return `${COSTS.archboss} per weapon`;
+  return s.gear?.length
+    ? `${COSTS.heroic} per weapon, ${COSTS.heroicGear} per armor piece or accessory`
+    : `${COSTS.heroic} per weapon`;
+};

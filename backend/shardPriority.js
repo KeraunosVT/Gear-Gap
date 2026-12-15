@@ -70,7 +70,7 @@ function liveRequests(wishlists) {
       if (!BUILDS.includes(w.build)) return;
       out.set(keyOf(discordId, w.boss, w.weapon), {
         discordId: String(discordId), boss: w.boss, weapon: w.weapon, build: w.build, class: w.class || '', need: w.need,
-        shard: shardFor(w.boss, w.weapon), cost: costFor(w.boss),
+        shard: shardFor(w.boss, w.weapon), cost: costFor(w.boss, w.weapon),
       });
     });
   });

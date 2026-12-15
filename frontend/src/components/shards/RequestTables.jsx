@@ -2,7 +2,7 @@ import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ChevronDown, ChevronUp, GripVertical, Plus } from 'lucide-react';
-import { SHARD_LABEL } from '../../shardRules';
+import { SHARD_LABEL, costNote } from '../../shardRules';
 import { Avatar, AttendanceChip, BuildPill, ClassTag, ConfirmToggle, LootHover, agoText, daysAgo } from './MemberBits';
 
 // The left side of the Priority tab: every request not yet ranked. By weapon,
@@ -155,7 +155,7 @@ function BossSection({ g, index, count, open, onToggle, bits, onMoveBoss, onMove
             <ChevronDown className={`w-4 h-4 text-ash shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
             <span className="font-display text-lg text-brassbright tracking-[0.06em]">{g.boss}</span>
             <span className="text-xs text-ash">
-              {g.weapons.length} weapon{g.weapons.length === 1 ? '' : 's'} wanted · <span className="font-mono text-bone">{g.need}</span> shards still needed · {g.cost} per weapon
+              {g.weapons.length} weapon{g.weapons.length === 1 ? '' : 's'} wanted · <span className="font-mono text-bone">{g.need}</span> shards still needed · {costNote(g.boss)}
             </span>
             <span className="ml-auto text-xs text-ash">{open ? 'Hide' : 'Show'}</span>
           </button>

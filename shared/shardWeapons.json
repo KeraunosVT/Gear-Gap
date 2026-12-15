@@ -1,6 +1,6 @@
 {
-  "_comment": "Which shard each wishlist weapon is built from, and how many it takes. Sources are listed in page order. A source's weapons come from archbossWeapons.json except where `weapons` is given here (Heroic, which no archboss drops). `snowsoul`, where present, is the shard for that boss's Snowsoul weapons (any weapon whose name contains \"Snowsoul\"); every other weapon of the source uses `shard`. Both the Shards page and PUT /api/shards read this file.",
-  "costs": { "archboss": 90, "heroic": 60 },
+  "_comment": "Which shard each wishlist weapon is built from, and how many it takes. Sources are listed in page order. A source's weapons come from archbossWeapons.json except where `weapons` is given here (Heroic, which no archboss drops). `snowsoul`, where present, is the shard for that boss's Snowsoul weapons (any weapon whose name contains \"Snowsoul\"); every other weapon of the source uses `shard`. `gear`, on Heroic, is armor and accessories: listed after its weapons, same shard, costing `costs.heroicGear` each instead of `costs.heroic`. Both the Shards page and PUT /api/shards read this file.",
+  "costs": { "archboss": 90, "heroic": 60, "heroicGear": 30 },
   "sources": [
     { "key": "Tevent", "shard": "tevent_ashen" },
     { "key": "Queen Bellandir", "shard": "queen_ashen_carapace" },
@@ -9,7 +9,8 @@
     { "key": "Deluzhnoa", "shard": "scorched_frostblooms", "snowsoul": "thunderstruck_snow_flowers" },
     {
       "key": "Heroic", "shard": "otherworldly_minds_eye", "heroic": true,
-      "weapons": ["Heroic Greatsword", "Heroic Sword & Shield", "Heroic Daggers", "Heroic Crossbows", "Heroic Longbow", "Heroic Staff", "Heroic Wand", "Heroic Spear", "Heroic Orb", "Heroic Gauntlets"]
+      "weapons": ["Heroic Greatsword", "Heroic Sword & Shield", "Heroic Daggers", "Heroic Crossbows", "Heroic Longbow", "Heroic Staff", "Heroic Wand", "Heroic Spear", "Heroic Orb", "Heroic Gauntlets"],
+      "gear": ["Heroic Helmet", "Heroic Chest", "Heroic Cloak", "Heroic Gloves", "Heroic Pants", "Heroic Boots", "Heroic Necklace", "Heroic Bracelet", "Heroic Ring", "Heroic Belt", "Heroic Earrings"]
     }
   ]
 }
