@@ -764,10 +764,10 @@ export default {
 
   // Scouting report post (Feuds page and signups)
   'scout.eyebrow': 'Informe de exploración',
-  'scout.explain': 'Los jugadores que un oficial marcó como Incluir en la página de Rivalidades, como imagen: Intereses y Rivalidades lado a lado, los prioritarios primero y en negrita, con las notas del gremio y los objetos meta. Tu mensaje va encima.',
-  'scout.drawing': 'Dibujando el informe…',
-  'scout.drawFailed': 'No se pudo dibujar el informe. Cierra esto e inténtalo de nuevo.',
-  'scout.previewAlt': 'Informe de exploración sobre {guild}',
+  'scout.explain': 'Los jugadores que un oficial marcó como Incluir en la página de Rivalidades, publicados como texto para poder copiar los nombres en el juego: Intereses y Rivalidades como tablas, los prioritarios primero con una ★, luego las notas del gremio y los objetos meta. Tu mensaje va al principio.',
+  'scout.loading': 'Cargando el informe…',
+  'scout.loadFailed': 'No se pudo cargar el informe. Cierra esto e inténtalo de nuevo.',
+  'scout.messages': 'Se publica en {n} mensajes, uno tras otro.',
   'scout.notePlaceholder': 'p. ej. Primero a sus sanadores',
   'scout.posted': 'Informe de exploración sobre {guild} publicado.',
   'scout.postedTo': 'Informe de exploración sobre {guild} publicado en #{channel}.',

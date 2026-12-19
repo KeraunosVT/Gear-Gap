@@ -2,16 +2,18 @@
 // page, and the buttons that send it.
 //
 // The claims worth holding:
-//   - the report (the data the page draws as a picture) sorts each included
-//     player into the Interests or Feuds group for their class (Other if
-//     none fits), callers under Caller too, priority players first and
-//     marked, and lists who carries each meta item in the Meta Item list's
-//     order;
+//   - the report sorts each included player into the Interests or Feuds
+//     group for their class (Other if none fits), callers under Caller too,
+//     priority players first and marked, and lists who carries each meta
+//     item in the Meta Item list's order;
 //   - a guild with nothing on file, or nobody included, says so;
-//   - the message above the picture names the guild, the event and the note;
+//   - the top of the post names the guild, the event and the note;
+//   - the post is text: Interests and Feuds as aligned tables in code blocks,
+//     names as typed so they copy into the game, every message within
+//     Discord's 2000 characters, a long roster split across messages;
 //   - a signup's opponent is looked up on the Feuds page ignoring case and
 //     spacing, and one that isn't there is refused, not posted blank;
-//   - only an image is posted, to the channel picked.
+//   - posting sends the messages previewed, in order, to the channel picked.
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,7 +21,7 @@ const express = require('express');
 
 // ── Stubs, installed before anything requires them ─────────────────────────
 const posted = [];
-let refusePost = false;
+let refuseAfter = Infinity; // posts this many, then Discord refuses
 const DISCORD = require.resolve('../discord');
 require.cache[DISCORD] = {
   id: DISCORD, filename: DISCORD, loaded: true,
@@ -28,10 +30,10 @@ require.cache[DISCORD] = {
     listRoles: async () => [],
     postEmbed: async () => null,
     postImage: async () => null,
-    postToChannel: async () => null,
-    postImageToChannel: async (channelId, buffer, filename, contentType, payload) => {
-      if (refusePost) throw Object.assign(new Error('nope'), { response: { data: { message: 'Missing Access' } } });
-      posted.push({ channelId, buffer, filename, contentType, payload });
+    postImageToChannel: async () => null,
+    postToChannel: async (channelId, payload) => {
+      if (posted.length >= refuseAfter) throw Object.assign(new Error('nope'), { response: { data: { message: 'Missing Access' } } });
+      posted.push({ channelId, payload });
     },
   },
 };
@@ -49,7 +51,7 @@ require.cache[CFG] = {
   },
 };
 
-const { buildScoutingSheet, buildScoutingContent } = require('../scouting');
+const { buildScoutingSheet, buildScoutingContent, buildScoutingMessages } = require('../scouting');
 const createEventSignups = require('../eventSignups');
 const createAdminRouter = require('../admin');
 const { createFakeDb } = require('./fakeFeudsDb');
@@ -143,11 +145,8 @@ describe('buildScoutingSheet', () => {
     assert.deepEqual(buildScoutingSheet({ guild, metaItems: META }).meta.map((m) => m.item), ['Ramux GS', 'Old Bow']);
   });
 
-  test('title and subtitle name the guild and the house', () => {
-    const sheet = buildScoutingSheet({ guild: GUILD, house: 'For The Plot' });
-    assert.equal(sheet.title, 'Scouting: Iron Vow');
-    assert.equal(sheet.subtitle, 'Priority players in bold · From the Feuds page · For The Plot');
-    assert.equal(sheet.notice, null);
+  test('a guild with players included has no notice', () => {
+    assert.equal(buildScoutingSheet({ guild: GUILD }).notice, null);
   });
 
   test('a caller is listed under Caller even when not included, but nowhere else', () => {
@@ -199,6 +198,102 @@ describe('buildScoutingContent', () => {
   });
 });
 
+describe('buildScoutingMessages', () => {
+  const build = (guild, max) => buildScoutingMessages({ sheet: buildScoutingSheet({ guild, metaItems: META }), head: 'HEAD', max });
+  const fences = (s) => (s.match(/```/g) || []).length;
+
+  test('a small guild is one message: the top, then each table in a code block with its columns lined up, then notes and meta items', () => {
+    const messages = build(GUILD);
+    assert.equal(messages.length, 1);
+    const line = (role, name, cls) => role.padEnd(17) + name.padEnd(10) + cls;
+    const feudLine = (role, name, cls) => role.padEnd(10) + name.padEnd(11) + cls;
+    assert.equal(messages[0], [
+      'HEAD',
+      '**Interests**',
+      '```',
+      line('ROLE', '  PLAYER', 'CLASS'),
+      line('Caller', '  Alpha', 'Steelheart'),
+      `${' '.repeat(19)}↳ Main caller.`,
+      line('Tanks', '  Alpha', 'Steelheart'),
+      `${' '.repeat(19)}↳ Main caller.`,
+      line('Healer/Supports', '  Bravo', 'Oracle / Seeker'),
+      '```',
+      '**Feuds**',
+      '```',
+      feudLine('ROLE', '  PLAYER', 'CLASS'),
+      feudLine('Sprayers', '  Charlie', 'Scout'),
+      feudLine('Melee', '  Delta', 'Gladiator'),
+      feudLine('Other', '  Echo', 'Paladin'),
+      '```',
+      '**Guild notes**',
+      'Heavy on ranged.',
+      'Their caller pushes left early.',
+      '**Meta items**',
+      '**Fear Wand** · Charlie',
+      '**Gravity** · Bravo, Charlie, Delta',
+    ].join('\n'));
+  });
+
+  test('priority players are starred, with a line saying what the star means; none starred, no line', () => {
+    const guild = { ...GUILD, players: [player('a', 'Zed', 'Scout', { priority: true }), player('b', 'Amy', 'Scout')] };
+    const [text] = build(guild);
+    assert.match(text, /^-# ★ priority player$/m);
+    assert.match(text, /^Sprayers +★ Zed +Scout$/m);
+    assert.match(text, /^ +Amy +Scout$/m);
+    assert.doesNotMatch(build(GUILD)[0], /★/);
+  });
+
+  test('a name copies as typed: raw inside a table, escaped only where markdown would eat it; a backtick cannot break the block', () => {
+    const guild = { ...GUILD, notes: '', players: [
+      player('a', 'x_Bow*', 'Scout', { meta_items: ['Gravity'] }),
+      player('b', 'Back`tick', 'Scout'),
+    ] };
+    const [text] = build(guild);
+    assert.match(text, /^Sprayers +Back'tick +Scout$/m);
+    assert.match(text, /^ +x_Bow\* +Scout$/m, 'no backslashes inside the code block');
+    assert.match(text, /^\*\*Gravity\*\* · x\\_Bow\\\*$/m, 'escaped in the meta line, which is markdown');
+    assert.equal(fences(text), 2, 'one table, opened and closed');
+  });
+
+  test('a long note under a name is cut to one line', () => {
+    const guild = { ...GUILD, players: [player('a', 'A', 'Scout', { notes: 'word '.repeat(60) })] };
+    const noteLine = build(guild)[0].split('\n').find((l) => l.includes('↳'));
+    assert.ok(noteLine.trim().length <= 95, noteLine);
+    assert.ok(noteLine.endsWith('…'));
+  });
+
+  test('a long roster splits across messages, each within the limit, each code block whole, nobody lost or doubled', () => {
+    const players = Array.from({ length: 150 }, (_, i) => player(`p${i}`, `Player${String(i).padStart(3, '0')}`, i % 2 ? 'Scout' : 'Steelheart', { notes: i % 5 ? '' : 'Watch this one closely' }));
+    const messages = build({ ...GUILD, players });
+    assert.ok(messages.length > 2, `${messages.length} messages`);
+    messages.forEach((m) => {
+      assert.ok(m.length <= 2000, `${m.length} characters`);
+      assert.equal(fences(m) % 2, 0, 'no code block left open');
+    });
+    const all = messages.join('\n');
+    players.forEach((p) => assert.equal(all.split('\n').filter((l) => new RegExp(` ${p.name} `).test(l)).length, 1, p.name));
+    assert.match(all, /\*\*Feuds\*\* \(continued\)\n```\nROLE/, 'a continued table repeats its heading and header row');
+    // Every block of Sprayers names its role on its first row.
+    const blocks = all.split('```').filter((_, i) => i % 2 === 1);
+    blocks.filter((b) => /Scout/.test(b)).forEach((b) => assert.match(b.split('\n')[2], /^Sprayers /));
+  });
+
+  test('a group that fits in the next message moves there whole', () => {
+    const players = [
+      ...Array.from({ length: 30 }, (_, i) => player(`t${i}`, `Tank${i}`, 'Warden')),
+      ...Array.from({ length: 6 }, (_, i) => player(`h${i}`, `Heal${i}`, 'Oracle')),
+    ];
+    const messages = build({ ...GUILD, notes: '', players }, 1000);
+    const withHealers = messages.filter((m) => /Heal\d/.test(m));
+    assert.equal(withHealers.length, 1, 'Healer/Supports is not split');
+  });
+
+  test('nobody included: the notice in place of the tables', () => {
+    const guild = { ...GUILD, notes: '', players: [player('p1', 'Alpha', 'Scout', { include: false })] };
+    assert.deepEqual(build(guild), [`HEAD\n${buildScoutingSheet({ guild }).notice}`]);
+  });
+});
+
 describe('signup opponent', () => {
   let signups;
   beforeEach(() => {
@@ -236,7 +331,7 @@ describe('the scouting routes', () => {
 
   beforeEach(() => {
     posted.length = 0;
-    refusePost = false;
+    refuseAfter = Infinity;
     scoutingChannel = null;
     db = createFakeDb({
       feud_guilds: [{ id: G1, name: 'Iron Vow', notes: 'Heavy ranged.' }],
@@ -250,47 +345,65 @@ describe('the scouting routes', () => {
     });
   });
 
-  const sheet = async (query) => {
-    const res = await fetch(`${base}/api/admin/scouting/sheet?${new URLSearchParams(query)}`);
+  const preview = async (query) => {
+    const res = await fetch(`${base}/api/admin/scouting/preview?${new URLSearchParams(query)}`);
     return { status: res.status, body: await res.json() };
   };
-  const post = async (fields, { image = true, type = 'image/png' } = {}) => {
-    const form = new FormData();
-    Object.entries(fields).forEach(([k, v]) => form.append(k, v));
-    if (image) form.append('image', new Blob([Buffer.from('png bytes')], { type }), 'scouting.png');
-    const res = await fetch(`${base}/api/admin/scouting/post`, { method: 'POST', body: form });
+  const post = async (fields) => {
+    const res = await fetch(`${base}/api/admin/scouting/post`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+    });
     return { status: res.status, body: await res.json() };
   };
 
-  test('the sheet for a signup finds its opponent on the Feuds page and carries the event', async () => {
-    const res = await sheet({ signup_id: 'war' });
+  test('the preview for a signup finds its opponent on the Feuds page and carries the event and the note', async () => {
+    const res = await preview({ signup_id: 'war', note: 'Healers left' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.enemy, 'Iron Vow', "the Feuds page's own spelling");
     assert.equal(res.body.event.title, 'Guild War');
-    assert.deepEqual(res.body.sheet.feuds, [{ label: 'Sprayers', rows: [{ name: 'Alpha', priority: false, class: 'Scout', note: '' }] }]);
-    assert.deepEqual(res.body.sheet.meta, [{ item: 'Gravity', players: ['Alpha'] }], 'the Meta Item list is read');
-    assert.equal(res.body.sheet.notes, 'Heavy ranged.');
-    assert.match(res.body.sheet.subtitle, /For The Plot/);
+    assert.equal(res.body.messages.length, 1);
+    const text = res.body.messages[0];
+    assert.match(text, /^🔭 \*\*Scouting: Iron Vow\*\* · \*\*Guild War\*\* · <t:\d+:F>.*\nHealers left\n/);
+    assert.match(text, /^Sprayers +Alpha +Scout$/m);
+    assert.match(text, /\*\*Guild notes\*\*\nHeavy ranged\./);
+    assert.match(text, /\*\*Gravity\*\* · Alpha/, 'the Meta Item list is read');
   });
 
   test("an opponent who isn't on the Feuds page is refused, saying so; no opponent is refused", async () => {
-    const res = await sheet({ signup_id: 'stranger' });
+    const res = await preview({ signup_id: 'stranger' });
     assert.equal(res.status, 404);
     assert.match(res.body.error, /Nobody Knows isn't on the Feuds page yet/);
-    assert.equal((await sheet({ signup_id: 'bare' })).status, 400);
-    assert.equal((await sheet({ guild_id: '00000000-0000-4000-8000-0000000000ff' })).status, 404);
+    assert.equal((await preview({ signup_id: 'bare' })).status, 400);
+    assert.equal((await preview({ guild_id: '00000000-0000-4000-8000-0000000000ff' })).status, 404);
   });
 
-  test('posting sends the picture to the channel picked, with the message above it', async () => {
+  test('posting sends exactly the messages previewed, to the channel picked', async () => {
+    const shown = (await preview({ signup_id: 'war', note: 'Healers left' })).body.messages;
     const res = await post({ signup_id: 'war', channel_id: 'chan', note: 'Healers left' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body.enemy, 'Iron Vow');
-    assert.equal(posted.length, 1);
-    const [p] = posted;
-    assert.deepEqual([p.channelId, p.filename, p.contentType, p.buffer.toString()], ['chan', 'scouting.png', 'image/png', 'png bytes']);
-    const lines = p.payload.content.split('\n');
-    assert.match(lines[0], /^🔭 \*\*Scouting: Iron Vow\*\* · \*\*Guild War\*\* · <t:\d+:F>/);
-    assert.equal(lines[1], 'Healers left');
+    assert.deepEqual([res.body.enemy, res.body.messages], ['Iron Vow', 1]);
+    assert.deepEqual(posted, shown.map((content) => ({ channelId: 'chan', payload: { content } })));
+  });
+
+  test('a long roster posts as several messages, in order', async () => {
+    db.tables.feud_players.push(...Array.from({ length: 120 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, guild_id: G1, name: `Grunt${i}`, class: 'Scout', notes: '', include: true, meta_items: [],
+    })));
+    const shown = (await preview({ guild_id: G1 })).body.messages;
+    assert.ok(shown.length > 1);
+    const res = await post({ guild_id: G1, channel_id: 'chan' });
+    assert.equal(res.body.messages, shown.length);
+    assert.deepEqual(posted.map((p) => p.payload.content), shown);
+  });
+
+  test('when Discord refuses partway, the error says how many went up', async () => {
+    db.tables.feud_players.push(...Array.from({ length: 120 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, guild_id: G1, name: `Grunt${i}`, class: 'Scout', notes: '', include: true, meta_items: [],
+    })));
+    refuseAfter = 1;
+    const res = await post({ guild_id: G1, channel_id: 'chan' });
+    assert.equal(res.status, 502);
+    assert.match(res.body.error, /Missing Access\. 1 of \d+ messages went up before that\./);
   });
 
   test('from the Feuds page: the guild by id, falling back to the Scouting channel', async () => {
@@ -300,16 +413,14 @@ describe('the scouting routes', () => {
     assert.equal(posted[0].channelId, 'scout-chan');
   });
 
-  test('no picture, a file that is not an image, or no channel at all is refused, posting nothing', async () => {
-    assert.equal((await post({ guild_id: G1, channel_id: 'chan' }, { image: false })).status, 400);
-    assert.equal((await post({ guild_id: G1, channel_id: 'chan' }, { type: 'text/plain' })).status, 415);
+  test('no channel at all is refused, posting nothing', async () => {
     assert.equal((await post({ guild_id: G1 })).status, 400);
     assert.equal(posted.length, 0);
   });
 
   test("a guild removed meanwhile is a 404, and a refused post reports Discord's reason", async () => {
     assert.equal((await post({ guild_id: '00000000-0000-4000-8000-0000000000ff', channel_id: 'chan' })).status, 404);
-    refusePost = true;
+    refuseAfter = 0;
     const res = await post({ signup_id: 'war', channel_id: 'chan' });
     assert.equal(res.status, 502);
     assert.match(res.body.error, /Missing Access/);

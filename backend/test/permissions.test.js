@@ -54,7 +54,7 @@ describe('adminPathCheck — the /api/admin gate', () => {
   test('a scouting post takes feuds or attendance, either one', () => {
     assert.deepEqual(permissionForPath('/scouting/post'), ['feuds', 'attendance']);
     assert.equal(adminPathCheck(holding('feuds'), '/scouting/post').ok, true);
-    assert.equal(adminPathCheck(holding('attendance'), '/scouting/sheet').ok, true);
+    assert.equal(adminPathCheck(holding('attendance'), '/scouting/preview').ok, true);
     const other = adminPathCheck(holding('loot.awards'), '/scouting/post');
     assert.deepEqual([other.ok, other.needed], [false, ['feuds', 'attendance']]);
   });
