@@ -164,6 +164,11 @@ const padTo = (s, n) => s + ' '.repeat(Math.max(1, n - width(s)));
 const plain = (s) => String(s ?? '').replace(/`/g, "'");
 const clip = (s, max) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 
+// Discord can't colour message text, so each heading carries a coloured
+// square: gold Interests, red Feuds, blue for the notes.
+const SQUARES = { Interests: '🟨', Feuds: '🟥', 'Guild notes': '🟦', 'Meta items': '🟦' };
+const heading = (title) => `${SQUARES[title] ? `${SQUARES[title]} ` : ''}**${title}**`;
+
 // Interests or Feuds as code blocks: one, or more when a long roster passes
 // the limit. A group moves whole to the next block when it fits there; one
 // too long for any block is split, and its role is named again on the
@@ -181,7 +186,7 @@ function tablePieces(title, groups, max) {
 
   const pieces = [];
   let lines = [];
-  const open = () => `**${title}**${pieces.length ? ' (continued)' : ''}\n\`\`\`\n${head}\n`;
+  const open = () => `${heading(title)}${pieces.length ? ' (continued)' : ''}\n\`\`\`\n${head}\n`;
   const size = (ls) => open().length + ls.join('\n').length + 4; // "\n```"
   const flush = () => {
     if (lines.length) pieces.push(`${open()}${lines.join('\n')}\n\`\`\``);
@@ -205,7 +210,7 @@ function tablePieces(title, groups, max) {
 
 // A bold heading and its lines, the heading kept with the first line.
 function textPieces(title, lines, max) {
-  return lines.filter((l) => l.trim()).map((l, i) => clip(i ? l : `**${title}**\n${l}`, max));
+  return lines.filter((l) => l.trim()).map((l, i) => clip(i ? l : `${heading(title)}\n${l}`, max));
 }
 
 /**

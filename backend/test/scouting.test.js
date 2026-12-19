@@ -209,7 +209,7 @@ describe('buildScoutingMessages', () => {
     const feudLine = (role, name, cls) => role.padEnd(10) + name.padEnd(11) + cls;
     assert.equal(messages[0], [
       'HEAD',
-      '**Interests**',
+      '🟨 **Interests**',
       '```',
       line('ROLE', '  PLAYER', 'CLASS'),
       line('Caller', '  Alpha', 'Steelheart'),
@@ -218,17 +218,17 @@ describe('buildScoutingMessages', () => {
       `${' '.repeat(19)}↳ Main caller.`,
       line('Healer/Supports', '  Bravo', 'Oracle / Seeker'),
       '```',
-      '**Feuds**',
+      '🟥 **Feuds**',
       '```',
       feudLine('ROLE', '  PLAYER', 'CLASS'),
       feudLine('Sprayers', '  Charlie', 'Scout'),
       feudLine('Melee', '  Delta', 'Gladiator'),
       feudLine('Other', '  Echo', 'Paladin'),
       '```',
-      '**Guild notes**',
+      '🟦 **Guild notes**',
       'Heavy on ranged.',
       'Their caller pushes left early.',
-      '**Meta items**',
+      '🟦 **Meta items**',
       '**Fear Wand** · Charlie',
       '**Gravity** · Bravo, Charlie, Delta',
     ].join('\n'));
@@ -272,7 +272,7 @@ describe('buildScoutingMessages', () => {
     });
     const all = messages.join('\n');
     players.forEach((p) => assert.equal(all.split('\n').filter((l) => new RegExp(` ${p.name} `).test(l)).length, 1, p.name));
-    assert.match(all, /\*\*Feuds\*\* \(continued\)\n```\nROLE/, 'a continued table repeats its heading and header row');
+    assert.match(all, /^🟥 \*\*Feuds\*\* \(continued\)\n```\nROLE/m, 'a continued table repeats its heading, square and header row');
     // Every block of Sprayers names its role on its first row.
     const blocks = all.split('```').filter((_, i) => i % 2 === 1);
     blocks.filter((b) => /Scout/.test(b)).forEach((b) => assert.match(b.split('\n')[2], /^Sprayers /));
